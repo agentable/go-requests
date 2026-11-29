@@ -33,6 +33,7 @@ func newResponse(
 	resp *http.Response,
 	snap *clientSnapshot,
 	maxBodyBytes int64,
+	requestMethod string,
 ) (*Response, error) {
 	response := &Response{
 		rawResponse: resp,
@@ -44,7 +45,10 @@ func newResponse(
 		response.logger = snap.logger
 	}
 
-	if err := response.bufferBody(maxBodyBytes); err != nil {
+	if resp.Request != nil {
+		requestMethod = resp.Request.Method
+	}
+	if err := response.bufferBody(maxBodyBytes, requestMethod); err != nil {
 		return nil, err
 	}
 	return response, nil
@@ -55,12 +59,13 @@ func (r *Response) Raw() *http.Response {
 	return r.rawResponse
 }
 
-func (r *Response) bufferBody(maxBodyBytes int64) error {
+func (r *Response) bufferBody(maxBodyBytes int64, requestMethod string) error {
 	buf := getBuffer()
 	defer putBuffer(buf)
 	defer r.rawResponse.Body.Close() //nolint:errcheck // buffered response ownership treats close as best-effort
 
-	if maxBodyBytes > 0 && r.rawResponse.ContentLength > maxBodyBytes {
+	// HEAD's Content-Length describes the representation a GET would send.
+	if requestMethod != http.MethodHead && maxBodyBytes > 0 && r.rawResponse.ContentLength > maxBodyBytes {
 		return &ResponseBodyLimitError{
 			LimitBytes:    maxBodyBytes,
 			ObservedBytes: r.rawResponse.ContentLength,

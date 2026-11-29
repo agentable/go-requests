@@ -1205,6 +1205,40 @@ func TestBufferedResponseClosesBodyAfterSuccessfulRead(t *testing.T) {
 	assert.Equal(t, 1, body.closeCount)
 }
 
+func TestBufferedHeadResponseLimitUsesBodySize(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1024")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	client := newTestClient(t, WithHTTPClient(server.Client()))
+
+	resp, err := client.Head(server.URL).MaxResponseBodyBytes(5).Send(t.Context())
+
+	require.NoError(t, err)
+	assert.Empty(t, resp.Bytes())
+	assert.Equal(t, int64(1024), resp.Raw().ContentLength)
+}
+
+func TestBufferedCustomHeadResponseLimitUsesBodySize(t *testing.T) {
+	body := &recordingResponseBody{data: []byte("exceeds")}
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			Body:          body,
+			ContentLength: 1024,
+		}, nil
+	})))
+
+	resp, err := client.Head("http://example.test/").MaxResponseBodyBytes(5).Send(t.Context())
+
+	assert.Nil(t, resp)
+	limitErr, ok := errors.AsType[*ResponseBodyLimitError](err)
+	require.True(t, ok, "expected a response body limit error, got %v", err)
+	assert.Equal(t, int64(6), limitErr.ObservedBytes)
+	assert.Equal(t, 1, body.closeCount)
+}
+
 func TestBufferedResponseBodyLimit(t *testing.T) {
 	tests := []struct {
 		name          string

@@ -217,7 +217,7 @@ func TestDeliveryPlanSnapshotsResponseLimitAndRequestFacts(t *testing.T) {
 	assert.Equal(t, "before", requestHeader)
 	assert.Equal(t, "Bearer before", authorization)
 
-	buffered, err := newResponse(response, &opened.client, opened.maxResponseBodyBytes)
+	buffered, err := newResponse(response, &opened.client, opened.maxResponseBodyBytes, opened.request.Method)
 	assert.Nil(t, buffered)
 	assert.ErrorIs(t, err, ErrResponseBodyTooLarge)
 }

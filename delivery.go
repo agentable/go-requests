@@ -465,7 +465,7 @@ func (b *RequestBuilder) Send(ctx context.Context) (*Response, error) {
 	if opened.multipartLifecycle != nil {
 		resp.Body = multipartResponseBody{ReadCloser: resp.Body, lifecycle: opened.multipartLifecycle}
 	}
-	response, responseErr := newResponse(resp, &opened.client, opened.maxResponseBodyBytes)
+	response, responseErr := newResponse(resp, &opened.client, opened.maxResponseBodyBytes, opened.request.Method)
 	multipartErr := opened.waitMultipart()
 	if multipartErr != nil {
 		return nil, errors.Join(responseErr, multipartErr)
