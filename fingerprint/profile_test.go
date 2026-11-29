@@ -45,6 +45,52 @@ func TestChromeProfileSendsRequest(t *testing.T) {
 	require.Equal(t, "ok", resp.String())
 }
 
+func TestFingerprintRejectsVerifyConnection(t *testing.T) {
+	var requestsReceived atomic.Int64
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requestsReceived.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	serverTransport := server.Client().Transport.(*http.Transport)
+	config := serverTransport.TLSClientConfig.Clone()
+	config.VerifyConnection = func(tls.ConnectionState) error {
+		return errors.New("test verification rejected the connection")
+	}
+
+	t.Run("managed profile", func(t *testing.T) {
+		client, err := requests.New(
+			requests.WithProfile(Chrome()),
+			requests.WithTLSConfig(config),
+		)
+		require.NoError(t, err)
+
+		_, err = client.Get(server.URL).Send(t.Context())
+		if !errors.Is(err, requests.ErrInvalidConfigValue) {
+			t.Fatalf("Send() error = %v, want ErrInvalidConfigValue", err)
+		}
+	})
+
+	t.Run("standalone transport", func(t *testing.T) {
+		transport := serverTransport.Clone()
+		transport.TLSClientConfig = config.Clone()
+		require.NoError(t, ConfigureTransport(transport, utls.HelloChrome_Auto))
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+		require.NoError(t, err)
+		response, err := (&http.Client{Transport: transport}).Do(req)
+		if response != nil {
+			_ = response.Body.Close()
+		}
+		if !errors.Is(err, requests.ErrInvalidConfigValue) {
+			t.Fatalf("Do() error = %v, want ErrInvalidConfigValue", err)
+		}
+	})
+
+	require.Equal(t, int64(0), requestsReceived.Load())
+}
+
 func TestProfileUsesDialContextSetAfterProfile(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))

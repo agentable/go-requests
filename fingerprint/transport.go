@@ -21,6 +21,7 @@ import (
 // Fingerprint presets control the supported groups sent in ClientHello; an
 // explicit CurvePreferences value does not override the preset. Use the
 // standard TLS transport when an explicit curve allowlist is required.
+// A handshake with VerifyConnection set returns requests.ErrInvalidConfigValue.
 func ConfigureTransport(transport *http.Transport, helloID utls.ClientHelloID) error {
 	if transport == nil {
 		return fmt.Errorf("%w: transport", requests.ErrInvalidConfigValue)
@@ -67,6 +68,9 @@ func ConfigureTransport(transport *http.Transport, helloID utls.ClientHelloID) e
 func newTLSHandshake(helloID utls.ClientHelloID) func(context.Context, net.Conn, *tls.Config) (net.Conn, error) {
 	sessionCache := sync.OnceValue(func() utls.ClientSessionCache { return utls.NewLRUClientSessionCache(0) })
 	return func(ctx context.Context, raw net.Conn, config *tls.Config) (net.Conn, error) {
+		if config.VerifyConnection != nil {
+			return nil, fmt.Errorf("%w: VerifyConnection requires the standard TLS transport", requests.ErrInvalidConfigValue)
+		}
 		converted := utlsConfig(config)
 		if config.ClientSessionCache != nil {
 			converted.ClientSessionCache = sessionCache()

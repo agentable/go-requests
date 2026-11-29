@@ -24,6 +24,7 @@ type Option func(*profile)
 // Fingerprint presets control the supported groups sent in ClientHello; an
 // explicit CurvePreferences value does not override the preset. Use the
 // standard TLS transport when an explicit curve allowlist is required.
+// A handshake with VerifyConnection set returns requests.ErrInvalidConfigValue.
 func WithTLSConfig(config *tls.Config) Option {
 	return func(p *profile) {
 		if config == nil {

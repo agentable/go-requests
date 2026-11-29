@@ -41,6 +41,10 @@ session cache. Clones may share the thread-safe cache, but use their own effecti
 TLS enablement, dialer, trust policy and connection pools. Reapplying all profile
 options during Clone is forbidden because it would overwrite later caller choices.
 
+Fingerprint handshakes return `ErrInvalidConfigValue` when the effective TLS
+configuration has a `VerifyConnection` callback. This callback requires the
+standard TLS transport, which supplies its native connection state.
+
 Use `WithProfile(fingerprint.Chrome())` after any whole-client or transport
 replacement. The standalone `fingerprint.ConfigureTransport` helper mutates and
 captures exactly the supplied standard transport: apply it after the final raw
