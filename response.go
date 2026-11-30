@@ -60,19 +60,24 @@ func (r *Response) Raw() *http.Response {
 }
 
 func (r *Response) bufferBody(maxBodyBytes int64, requestMethod string) error {
-	buf := getBuffer()
-	defer putBuffer(buf)
 	defer r.rawResponse.Body.Close() //nolint:errcheck // buffered response ownership treats close as best-effort
 
-	// HEAD and 304 may declare the size of the selected representation.
-	if requestMethod != http.MethodHead && r.rawResponse.StatusCode != http.StatusNotModified &&
-		maxBodyBytes > 0 && r.rawResponse.ContentLength > maxBodyBytes {
+	// A 304 ends at the response headers (RFC 9110 §15.4.5).
+	if r.rawResponse.StatusCode == http.StatusNotModified {
+		r.rawResponse.Body = http.NoBody
+		return nil
+	}
+
+	// A HEAD response may declare the size of the selected representation.
+	if requestMethod != http.MethodHead && maxBodyBytes > 0 && r.rawResponse.ContentLength > maxBodyBytes {
 		return &ResponseBodyLimitError{
 			LimitBytes:    maxBodyBytes,
 			ObservedBytes: r.rawResponse.ContentLength,
 		}
 	}
 
+	buf := getBuffer()
+	defer putBuffer(buf)
 	body := io.Reader(r.rawResponse.Body)
 	if maxBodyBytes > 0 {
 		body = io.LimitReader(body, maxBodyBytes)

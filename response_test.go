@@ -1259,7 +1259,7 @@ func TestBufferedCustomHeadResponseLimitUsesBodySize(t *testing.T) {
 }
 
 func TestBufferedNotModifiedResponseIgnoresRepresentationLength(t *testing.T) {
-	body := &recordingResponseBody{}
+	body := &recordingResponseBody{readErr: io.ErrUnexpectedEOF}
 	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode:    http.StatusNotModified,
@@ -1274,8 +1274,52 @@ func TestBufferedNotModifiedResponseIgnoresRepresentationLength(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotModified, resp.StatusCode())
 	assert.Equal(t, "1024", resp.Header().Get("Content-Length"))
+	assert.Equal(t, int64(1024), resp.Raw().ContentLength)
 	assert.Empty(t, resp.Bytes())
+	assert.Zero(t, body.readCount)
 	assert.Equal(t, 1, body.closeCount)
+	_, err = resp.Raw().Body.Read(make([]byte, 1))
+	assert.ErrorIs(t, err, io.EOF)
+}
+
+func TestBufferedHTTP2NotModifiedResponseIgnoresRepresentationLength(t *testing.T) {
+	const etag = `"article-v1"`
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, 2, r.ProtoMajor)
+		assert.Equal(t, etag, r.Header.Get("If-None-Match"))
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Content-Length", "1024")
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client := newTestClient(t, WithHTTPClient(server.Client()))
+
+	resp, err := client.Get(server.URL).Header("If-None-Match", etag).MaxResponseBodyBytes(5).Send(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, "HTTP/2.0", resp.Protocol())
+	assert.Equal(t, http.StatusNotModified, resp.StatusCode())
+	assert.Equal(t, etag, resp.Header().Get("ETag"))
+	assert.Equal(t, "1024", resp.Header().Get("Content-Length"))
+	assert.Equal(t, int64(1024), resp.Raw().ContentLength)
+	assert.Empty(t, resp.Bytes())
+}
+
+func TestBufferedTruncatedResponsePreservesUnexpectedEOF(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "8")
+		_, _ = io.WriteString(w, "partial")
+	}))
+	t.Cleanup(server.Close)
+	client := newTestClient(t, WithHTTPClient(server.Client()))
+
+	resp, err := client.Get(server.URL).Send(t.Context())
+
+	assert.Nil(t, resp)
+	assert.ErrorIs(t, err, ErrResponseReadFailed)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }
 
 func TestBufferedResponseBodyLimit(t *testing.T) {
@@ -1393,13 +1437,14 @@ func TestBufferedResponseReadErrorTakesPrecedenceOverCloseError(t *testing.T) {
 }
 
 func TestSendStreamDoesNotPreReadAndClosesBodyOnce(t *testing.T) {
-	body := &recordingResponseBody{data: []byte("stream")}
+	body := &recordingResponseBody{readErr: io.ErrUnexpectedEOF}
 	httpClient := &http.Client{Transport: testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     make(http.Header),
-			Body:       body,
-			Request:    req,
+			StatusCode:    http.StatusNotModified,
+			Header:        http.Header{"Content-Length": {"1024"}},
+			Body:          body,
+			ContentLength: 1024,
+			Request:       req,
 		}, nil
 	})}
 	client := newTestClient(t, WithHTTPClient(httpClient))
@@ -1408,6 +1453,9 @@ func TestSendStreamDoesNotPreReadAndClosesBodyOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, body.readCount)
 	assert.Zero(t, body.closeCount)
+	assert.Equal(t, http.StatusNotModified, resp.StatusCode())
+	_, err = resp.Body().Read(make([]byte, 1))
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	require.NoError(t, resp.Close())
 	require.NoError(t, resp.Close())
 	assert.Equal(t, 1, body.closeCount)

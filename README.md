@@ -826,12 +826,14 @@ if err := resp.Save("downloads/report.json"); err != nil {
 }
 ```
 
-`Send` fully reads and closes the transport response body before returning,
-including when the read fails. A read failure wraps `ErrResponseReadFailed`;
-body-close errors remain best-effort. On success, `resp.Raw().Body` is a new
-reader over the owned buffered bytes. `resp.Bytes()` returns a caller-owned copy
-and `resp.Header()` returns a header snapshot; mutate `resp.Raw()` only when you
-intentionally need the underlying `net/http` response.
+`Send` reads the transport response body into a buffer and closes it before
+returning, including when the read fails. For a `304 Not Modified` response,
+it closes the body without reading it and preserves the response metadata.
+A read failure wraps `ErrResponseReadFailed`. Body-close errors are
+best-effort. On success, `resp.Raw().Body` reads from the owned buffered bytes.
+`resp.Bytes()` returns a caller-owned copy and `resp.Header()` returns a header
+snapshot. Mutate `resp.Raw()` only when you intentionally need the underlying
+`net/http` response.
 
 Buffered `Response` values have no `Close` method and require no cleanup call.
 Only `StreamResponse` retains a caller-owned live response body.

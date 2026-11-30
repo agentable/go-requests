@@ -413,11 +413,12 @@ func drainAndCloseBody(body io.ReadCloser) error {
 // read, body read, retry backoff, and stream callbacks. When ctx is canceled
 // before the response arrives, Send returns ctx.Err() and any partial response
 // is closed internally. On success, Send fully reads and closes the transport
-// body before returning the buffered Response; caller cleanup is not required
-// for connection reuse. For default streaming multipart, Send also waits until
-// borrowed FilePart.Body values can no longer be read. Send also waits for
-// active Reader and SizedReader source reads. Context cancellation cannot
-// interrupt an arbitrary source Read, so it can delay Send's return.
+// body before returning the buffered Response. For a 304 Not Modified response,
+// Send closes the transport body without reading it and returns an empty body
+// with the original response metadata. For default streaming multipart, Send
+// also waits until borrowed FilePart.Body values can no longer be read. Send
+// also waits for active Reader and SizedReader source reads. Context cancellation
+// cannot interrupt an arbitrary source Read, so it can delay Send's return.
 //
 // Retries: if the request body cannot be replayed, retries that would need to
 // resend the body return [ErrRequestBodyNotReplayable] instead of silently

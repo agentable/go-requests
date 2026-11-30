@@ -13,12 +13,14 @@ replaced with a reader over the buffered bytes, and buffered helpers such as
 `Bytes()` and `String()` are available. `Bytes()` returns a caller-owned copy;
 callers that need mutable `net/http` state use `Raw()`.
 
-`Send` owns the transport response body as soon as delivery returns it. The body
-is closed exactly once after either a successful read or a read failure. Read
-failures wrap `ErrResponseReadFailed` and preserve the I/O cause; close errors
-are best-effort and do not replace a successful result or a read error. The
-`Raw().Body` exposed on success is the replacement reader over owned bytes, not
-the live transport body.
+`Send` owns the transport response body as soon as delivery returns it and
+closes it exactly once. Read failures wrap `ErrResponseReadFailed` and preserve
+the I/O cause. Close errors are best-effort. On success, `Raw().Body` reads from
+owned bytes.
+
+A `304 Not Modified` response ends at the headers. `Send` closes the transport
+body without reading it, exposes `http.NoBody` as `Raw().Body`, and preserves
+the response metadata, including its declared representation length.
 
 For `Reader` and `SizedReader`, `Send` waits for active source reads to return
 and prevents further reads from the original request body before it returns.
@@ -28,9 +30,9 @@ Zero means unlimited. When a positive ceiling is exceeded, `Send` closes the
 transport body exactly once and returns no partial `Response`. The error matches
 `ErrResponseBodyTooLarge`; `ResponseBodyLimitError` reports `LimitBytes` and
 `ObservedBytes`. Declared oversize responses may be rejected from
-`Content-Length`. A HEAD or 304 response may declare the size of the selected
-representation. For these responses the limit applies to bytes read from the
-returned body.
+`Content-Length`. A HEAD response may declare the size of the selected
+representation. For HEAD, the limit applies to bytes read from the returned
+body.
 When the declaration is unusable, `Send` reads up to the limit plus one proof
 byte. Ordinary read failures continue to wrap
 `ErrResponseReadFailed`, including cancellation causes.
