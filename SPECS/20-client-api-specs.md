@@ -275,6 +275,16 @@ carries transport configuration only.
 `UnsafeHTTPClient` remains the live mutable escape hatch. It is not a snapshot,
 and callers that mutate it own synchronization and consistency risk.
 
+Direct `net/http` calls through these integration points use the Go transport's
+own response semantics. Go 1.27.4's standard HTTP/2 transport can return
+`io.ErrUnexpectedEOF` when reading a bodyless 304 with a positive representation
+length. To reproduce, use an HTTP/2-enabled TLS `httptest` server that returns
+304 with `Content-Length: 1024`, then read the body through the server's
+standard client. The maintainer's acceptance check is EOF for that response
+with the status and declared length preserved, and a read error for a genuinely
+truncated payload. [Reproduction](https://github.com/agentable/go-requests/blob/712860edc6f8d22e534c4b6966ab8413aa137edc/reports/net-http.md) ·
+[Go 1.27 transport](https://github.com/golang/go/blob/7c2c79927e4f102302e64758eac326e050ba1f2a/src/net/http/internal/http2/transport.go#L2336)
+
 ## Forbidden
 
 - Do not ignore errors returned by `New`.
