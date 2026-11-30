@@ -28,8 +28,9 @@ Zero means unlimited. When a positive ceiling is exceeded, `Send` closes the
 transport body exactly once and returns no partial `Response`. The error matches
 `ErrResponseBodyTooLarge`; `ResponseBodyLimitError` reports `LimitBytes` and
 `ObservedBytes`. Declared oversize responses may be rejected from
-`Content-Length`. A HEAD response's `Content-Length` describes the GET
-representation. The limit applies to the bytes read from its returned body.
+`Content-Length`. A HEAD or 304 response may declare the size of the selected
+representation. For these responses the limit applies to bytes read from the
+returned body.
 When the declaration is unusable, `Send` reads up to the limit plus one proof
 byte. Ordinary read failures continue to wrap
 `ErrResponseReadFailed`, including cancellation causes.

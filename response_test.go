@@ -1258,6 +1258,26 @@ func TestBufferedCustomHeadResponseLimitUsesBodySize(t *testing.T) {
 	assert.Equal(t, 1, body.closeCount)
 }
 
+func TestBufferedNotModifiedResponseIgnoresRepresentationLength(t *testing.T) {
+	body := &recordingResponseBody{}
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusNotModified,
+			Header:        http.Header{"Content-Length": {"1024"}},
+			Body:          body,
+			ContentLength: 1024,
+		}, nil
+	})))
+
+	resp, err := client.Get("https://example.test/").MaxResponseBodyBytes(5).Send(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotModified, resp.StatusCode())
+	assert.Equal(t, "1024", resp.Header().Get("Content-Length"))
+	assert.Empty(t, resp.Bytes())
+	assert.Equal(t, 1, body.closeCount)
+}
+
 func TestBufferedResponseBodyLimit(t *testing.T) {
 	tests := []struct {
 		name          string

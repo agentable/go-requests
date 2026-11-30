@@ -64,8 +64,9 @@ func (r *Response) bufferBody(maxBodyBytes int64, requestMethod string) error {
 	defer putBuffer(buf)
 	defer r.rawResponse.Body.Close() //nolint:errcheck // buffered response ownership treats close as best-effort
 
-	// HEAD's Content-Length describes the representation a GET would send.
-	if requestMethod != http.MethodHead && maxBodyBytes > 0 && r.rawResponse.ContentLength > maxBodyBytes {
+	// HEAD and 304 may declare the size of the selected representation.
+	if requestMethod != http.MethodHead && r.rawResponse.StatusCode != http.StatusNotModified &&
+		maxBodyBytes > 0 && r.rawResponse.ContentLength > maxBodyBytes {
 		return &ResponseBodyLimitError{
 			LimitBytes:    maxBodyBytes,
 			ObservedBytes: r.rawResponse.ContentLength,
