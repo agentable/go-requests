@@ -202,6 +202,9 @@ handshake follows each client's effective dialer and TLS settings. For manual
 object. Reapply it after `http.Transport.Clone`; do not configure a transport
 with it before `WithTransport`, which clones standard transports.
 
+Fingerprint presets determine the TLS groups and key shares. Use the standard
+TLS transport to enforce a `tls.Config.CurvePreferences` allowlist.
+
 HTTP/3 transport:
 
 ```go
