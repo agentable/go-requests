@@ -918,6 +918,10 @@ if err := errors.Join(readErr, closeErr); err != nil {
 Reaching response EOF does not close the stream. Check `Close()` because it may
 also report a late multipart source error.
 
+An HTTP/2 `304 Not Modified` with positive representation length exposes an
+empty stream. The status, headers, and declared length remain available.
+Close the stream to release its transport resources.
+
 If `SendStream` returns both a response and an error (for example, when
 `CheckRedirect` rejects a redirect), the response retains status and headers but
 is already closed. Inspect its metadata for received-response evidence; do not

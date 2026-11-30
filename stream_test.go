@@ -64,6 +64,74 @@ func TestStream(t *testing.T) {
 	assert.Equal(t, 3, len(dataReceived))
 }
 
+func TestStreamHTTP2NotModifiedHasEmptyBody(t *testing.T) {
+	t.Parallel()
+
+	const etag = `"article-v1"`
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, 2, r.ProtoMajor)
+		assert.Equal(t, etag, r.Header.Get("If-None-Match"))
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Content-Length", "1024")
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client := newTestClient(t, WithHTTPClient(server.Client()))
+
+	stream, err := client.Get(server.URL).Header("If-None-Match", etag).SendStream(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, stream.Close()) })
+	assert.Equal(t, "HTTP/2.0", stream.Raw().Proto)
+	assert.Equal(t, http.StatusNotModified, stream.StatusCode())
+	assert.Equal(t, etag, stream.Header().Get("ETag"))
+	assert.Equal(t, "1024", stream.Header().Get("Content-Length"))
+	assert.Equal(t, int64(1024), stream.Raw().ContentLength)
+	assert.Equal(t, stream.Body(), stream.Raw().Body)
+	var p [1]byte
+	n, err := stream.Body().Read(p[:])
+	assert.Zero(t, n)
+	assert.ErrorIs(t, err, io.EOF)
+	for line, lineErr := range stream.Lines() {
+		t.Errorf("empty stream returned line %q and error %v", line, lineErr)
+	}
+}
+
+func TestStreamHTTP2NotModifiedPreservesCloseError(t *testing.T) {
+	t.Parallel()
+
+	closeErr := errors.New("close failed")
+	var deliveryContext context.Context
+	var body *contextBoundCloseBody
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		deliveryContext = req.Context()
+		body = &contextBoundCloseBody{
+			done:     deliveryContext.Done(),
+			reader:   strings.NewReader("not part of the response"),
+			closeErr: closeErr,
+		}
+		return &http.Response{
+			StatusCode:    http.StatusNotModified,
+			ProtoMajor:    2,
+			ContentLength: 1024,
+			Body:          body,
+		}, nil
+	})))
+
+	stream, err := client.Get("https://example.test/").Timeout(time.Second).SendStream(t.Context())
+	require.NoError(t, err)
+	var p [1]byte
+	n, err := stream.Body().Read(p[:])
+	assert.Zero(t, n)
+	assert.ErrorIs(t, err, io.EOF)
+	assert.Zero(t, body.closes)
+	assert.ErrorIs(t, stream.Close(), closeErr)
+	assert.ErrorIs(t, deliveryContext.Err(), context.Canceled)
+	assert.ErrorIs(t, stream.Close(), closeErr)
+	assert.Equal(t, 1, body.closes)
+}
+
 func TestStreamResponseRawAndAccessors(t *testing.T) {
 	t.Parallel()
 

@@ -74,7 +74,7 @@ func (r *StreamResponse) Attempts() int {
 	return r.attempts
 }
 
-// Body returns the live response body. The caller must close the response.
+// Body returns the response body. The caller must close the response.
 func (r *StreamResponse) Body() io.ReadCloser {
 	return r.rawResponse.Body
 }

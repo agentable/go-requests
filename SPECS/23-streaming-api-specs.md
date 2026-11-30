@@ -23,6 +23,11 @@ The derived request context is released before the body is closed, so a body
 whose cleanup waits for request cancellation can finish. Repeated or concurrent
 calls wait for the same cleanup and return the same final error.
 
+An HTTP/2 `304 Not Modified` with positive representation length ends at the
+headers. `Body()` and `Raw().Body` expose the same empty reader. `Lines()` yields
+no lines. The response metadata is preserved and the caller still closes
+`StreamResponse` to release the original transport body.
+
 For a successful `SendStream` using default streaming multipart, the response
 may be returned while the upload producer is still reading borrowed
 `FilePart.Body` values. `Close()` stops the library-owned request pipe, releases

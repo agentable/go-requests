@@ -479,6 +479,7 @@ func (b *RequestBuilder) Send(ctx context.Context) (*Response, error) {
 }
 
 // SendStream sends the request and returns an unbuffered streaming response.
+// An HTTP/2 304 with positive representation length reads as an empty stream.
 // Invalid fluent preparation input is returned before any body or transport work.
 // If delivery returns both a response and an error, the returned StreamResponse
 // retains its metadata but is already closed; its body must not be read. A
@@ -530,7 +531,14 @@ func (b *RequestBuilder) SendStream(ctx context.Context) (*StreamResponse, error
 		resp.Body = http.NoBody
 		return response, errors.Join(err, closeErr)
 	}
-	return response, err
+	if resp.ProtoMajor == 2 && resp.StatusCode == http.StatusNotModified && resp.ContentLength > 0 && resp.Body != nil {
+		// A 304 ends at the headers. Keep the transport body's close obligation.
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{Reader: http.NoBody, Closer: resp.Body}
+	}
+	return response, nil
 }
 
 func canReplayRequestBody(req *http.Request) bool {
