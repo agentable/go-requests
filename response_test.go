@@ -685,6 +685,25 @@ func TestResponseURLReturnsCopy(t *testing.T) {
 	assert.Equal(t, "/original", resp.Raw().Request.URL.Path)
 }
 
+func TestResponseURLWithoutRequestMetadata(t *testing.T) {
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})))
+	const target = "http://example.test/"
+
+	t.Run("buffered", func(t *testing.T) {
+		resp, err := client.Get(target).Send(t.Context())
+		require.NoError(t, err)
+		assert.Nil(t, resp.URL())
+	})
+	t.Run("streaming", func(t *testing.T) {
+		resp, err := client.Get(target).SendStream(t.Context())
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, resp.Close()) })
+		assert.Nil(t, resp.URL())
+	})
+}
+
 func TestResponseDiagnostics(t *testing.T) {
 	server := startTestHTTPServer()
 	defer server.Close()

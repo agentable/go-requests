@@ -59,9 +59,9 @@ func (r *StreamResponse) Header() http.Header {
 	return r.rawResponse.Header.Clone()
 }
 
-// URL returns a copy of the request URL that elicited the response.
+// URL returns a copy of the request URL, or nil when the response has no request URL.
 func (r *StreamResponse) URL() *url.URL {
-	return r.rawResponse.Request.URL.Clone()
+	return responseURL(r.rawResponse)
 }
 
 // Elapsed returns the duration from request dispatch through response setup.

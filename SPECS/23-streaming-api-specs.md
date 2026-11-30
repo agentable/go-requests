@@ -53,7 +53,8 @@ A subsequent `Close` is idempotent. A rejected redirect preserves the response
 metadata without closing the body a second time after `net/http` has closed it.
 Transport errors without a response still return nil after request-body cleanup.
 
-`Header()` and `URL()` return snapshots; callers that intentionally need to mutate the underlying response use `Raw()`.
+`Header()` and `URL()` return snapshots. `URL()` returns nil when the response
+has no request URL. Callers can use `Raw()` to mutate the underlying response.
 
 ## Line Iteration
 

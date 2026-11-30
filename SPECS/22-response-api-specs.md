@@ -60,7 +60,8 @@ verify that a positive buffering limit does not pre-read or truncate streams.
 - `Bytes`, `String`
 
 These helpers describe response metadata only. They do not change delivery behavior.
-`Header()` and `URL()` return snapshots; intentional mutation goes through `Raw()`.
+`Header()` and `URL()` return snapshots. `URL()` returns nil when the response
+has no request URL. Intentional mutation goes through `Raw()`.
 `ContentType()` reads the current `Content-Type` value directly and returns it
 as a string.
 
