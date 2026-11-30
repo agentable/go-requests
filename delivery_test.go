@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,6 +29,48 @@ func TestRequestNilResponseError(t *testing.T) {
 
 	_, err := client.Get("/").Send(context.Background())
 	assert.ErrorIs(t, err, ErrResponseNil)
+}
+
+func TestRetryHTTP2NotModifiedResponse(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, 2, r.ProtoMajor)
+		assert.Equal(t, `"article-v1"`, r.Header.Get("If-None-Match"))
+		if requests.Add(1) == 1 {
+			w.Header().Set("Content-Length", "1024")
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = io.WriteString(w, "updated")
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	client := newTestClient(t, WithHTTPClient(server.Client()))
+	resp, err := client.Get(server.URL).Header("If-None-Match", `"article-v1"`).
+		Retry(RetryPolicy{
+			Max:     1,
+			Backoff: ConstantBackoffStrategy(0),
+			ShouldRetry: func(_ *http.Request, resp *http.Response, err error) bool {
+				if err != nil || resp == nil || resp.StatusCode != http.StatusNotModified {
+					return false
+				}
+				assert.Equal(t, int64(1024), resp.ContentLength)
+				var p [1]byte
+				n, readErr := resp.Body.Read(p[:])
+				assert.Zero(t, n)
+				assert.ErrorIs(t, readErr, io.EOF)
+				return true
+			},
+		}).Send(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, resp.Attempts())
+	assert.Equal(t, int32(2), requests.Load())
+	assert.Equal(t, "updated", resp.String())
 }
 
 func TestRetryPolicyControlsTransportErrors(t *testing.T) {

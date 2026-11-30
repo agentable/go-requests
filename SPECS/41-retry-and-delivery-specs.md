@@ -54,6 +54,12 @@ Client defaults come from `WithRetry(policy)` during construction or cloning. Re
 
 `RetryIfFunc` decides whether an HTTP response or transport error should be retried. The retry loop calls `ShouldRetry(req, resp, err)` for both response and error outcomes, so custom policies control all retry decisions.
 
+For a successful HTTP/2 `304 Not Modified`, a positive `ContentLength` describes
+the selected representation. Delivery exposes an empty body to the retry
+policy and response middleware while retaining the original status, headers,
+and length. The response still closes the original transport body through the
+usual delivery or caller cleanup.
+
 If `RetryPolicy.ShouldRetry` is nil, delivery uses `DefaultRetryIf`.
 
 `DefaultRetryIf` retries on:

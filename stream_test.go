@@ -80,7 +80,20 @@ func TestStreamHTTP2NotModifiedHasEmptyBody(t *testing.T) {
 	t.Cleanup(server.Close)
 	client := newTestClient(t, WithHTTPClient(server.Client()))
 
-	stream, err := client.Get(server.URL).Header("If-None-Match", etag).SendStream(t.Context())
+	builder := client.Get(server.URL).Header("If-None-Match", etag)
+	builder.AddMiddleware(func(next MiddlewareHandlerFunc) MiddlewareHandlerFunc {
+		return func(req *http.Request) (*http.Response, error) {
+			resp, err := next(req)
+			if err == nil {
+				var p [1]byte
+				n, readErr := resp.Body.Read(p[:])
+				assert.Zero(t, n)
+				assert.ErrorIs(t, readErr, io.EOF)
+			}
+			return resp, err
+		}
+	})
+	stream, err := builder.SendStream(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, stream.Close()) })
 	assert.Equal(t, "HTTP/2.0", stream.Raw().Proto)

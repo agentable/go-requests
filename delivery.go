@@ -310,10 +310,14 @@ func (d *openedDelivery) do() (*http.Response, int, error) {
 			var err error
 			attempts++
 			resp, err = snap.httpClient.Do(req)
-			if resp != nil && err != nil {
-				// net/http returns both only for a rejected redirect and has
-				// already closed its body. Retain metadata without closing it twice.
-				resp.Body = http.NoBody
+			if resp != nil {
+				if err != nil {
+					// net/http returns both only for a rejected redirect and has
+					// already closed its body. Retain metadata without closing it twice.
+					resp.Body = http.NoBody
+				} else {
+					normalizeHTTP2NotModifiedBody(resp)
+				}
 			}
 			diagnosticErr := sanitizeURLDiagnosticError(err)
 
@@ -392,6 +396,23 @@ func (d *openedDelivery) do() (*http.Response, int, error) {
 }
 
 const maxRetryDrainBytes = 64 << 10
+
+type emptyResponseBody struct {
+	io.Reader
+	io.Closer
+}
+
+func normalizeHTTP2NotModifiedBody(resp *http.Response) {
+	if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusNotModified || resp.ContentLength <= 0 {
+		return
+	}
+	switch resp.Body.(type) {
+	case nil, emptyResponseBody:
+		return
+	}
+	// A 304 ends at the headers. Keep the transport body's close obligation.
+	resp.Body = emptyResponseBody{Reader: http.NoBody, Closer: resp.Body}
+}
 
 func drainAndCloseBody(body io.ReadCloser) error {
 	if body == nil {
@@ -531,13 +552,7 @@ func (b *RequestBuilder) SendStream(ctx context.Context) (*StreamResponse, error
 		resp.Body = http.NoBody
 		return response, errors.Join(err, closeErr)
 	}
-	if resp.ProtoMajor == 2 && resp.StatusCode == http.StatusNotModified && resp.ContentLength > 0 && resp.Body != nil {
-		// A 304 ends at the headers. Keep the transport body's close obligation.
-		resp.Body = struct {
-			io.Reader
-			io.Closer
-		}{Reader: http.NoBody, Closer: resp.Body}
-	}
+	normalizeHTTP2NotModifiedBody(resp)
 	return response, nil
 }
 
