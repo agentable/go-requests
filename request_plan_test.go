@@ -20,7 +20,7 @@ func TestRequestPlanSnapshotsResolvedTargetAndTaggedMetadata(t *testing.T) {
 		HeaderValue("X-Request", Public("visible")).
 		TextValue(Public("body"))
 
-	plan, err := builder.compileRequestPlan()
+	plan, err := builder.compilePlan()
 	require.NoError(t, err)
 	require.NotNil(t, plan.targetURL)
 	assert.Equal(t, "POST", plan.method)
@@ -34,7 +34,7 @@ func TestRequestPlanSnapshotsResolvedTargetAndTaggedMetadata(t *testing.T) {
 	// layers remain ordered only within the same key.
 	assert.Equal(t, []string{"base", "private", "public", "request"}, requestOccurrenceNames(plan.query))
 	for range 32 {
-		repeated, err := builder.compileRequestPlan()
+		repeated, err := builder.compilePlan()
 		require.NoError(t, err)
 		assert.Equal(t, []string{"base", "private", "public", "request"}, requestOccurrenceNames(repeated.query))
 	}
@@ -74,7 +74,7 @@ func TestRequestPlanQueryOccurrencesFollowResolvedKeyOrder(t *testing.T) {
 		Query("z", "builder-z2").
 		QueryValue("a", Public("builder-a2"))
 
-	plan, err := builder.compileRequestPlan()
+	plan, err := builder.compilePlan()
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{
@@ -116,7 +116,7 @@ func TestRequestPlanPreservesCookieDisclosureAcrossPrecedence(t *testing.T) {
 		CookieValue("request-public", Public("request-value")).
 		Cookie("overridden", "request-secret")
 
-	plan, err := builder.compileRequestPlan()
+	plan, err := builder.compilePlan()
 	require.NoError(t, err)
 
 	clientCookie := findCookieOccurrence(plan.cookies, "client-public")
@@ -138,7 +138,7 @@ func TestRequestPlanPathTraceRetainsSourceWithoutResolvedStringInference(t *test
 		PathParam("id", "private-id").
 		PathParam("host", "private-host")
 
-	facts, err := builder.compileRequestPlan()
+	facts, err := builder.compilePlan()
 	require.NoError(t, err)
 
 	trace := facts.pathTrace
@@ -159,7 +159,7 @@ func TestRequestPlanPathParamValueTraceAndEscaping(t *testing.T) {
 		PathValue(Public(path)).
 		PathParamValue("id", Public("a/b"))
 
-	facts, err := builder.compileRequestPlan()
+	facts, err := builder.compilePlan()
 	require.NoError(t, err)
 	assert.Equal(t, "/items/a%2Fb/a%2Fb", facts.targetURL.EscapedPath())
 
@@ -174,7 +174,7 @@ func TestRequestPlanPathParamValueTraceAndEscaping(t *testing.T) {
 	queryFacts, err := newTestClient(t).Get(queryOnly).
 		PathValue(Public(queryOnly)).
 		PathParamValue("id", Public("query-name")).
-		compileRequestPlan()
+		compilePlan()
 	require.NoError(t, err)
 	queryParam := findPathParamTrace(queryFacts.pathTrace.params, "id")
 	require.NotNil(t, queryParam)
@@ -186,7 +186,7 @@ func TestRequestPlanPathParamValueTraceAndEscaping(t *testing.T) {
 	repeatedFacts, err := newTestClient(t).Get(repeatedQuery).
 		PathValue(Public(repeatedQuery)).
 		PathParamValue("id", Public("query-name")).
-		compileRequestPlan()
+		compilePlan()
 	require.NoError(t, err)
 	repeatedParam := findPathParamTrace(repeatedFacts.pathTrace.params, "id")
 	require.NotNil(t, repeatedParam)
@@ -197,7 +197,7 @@ func TestRequestPlanPathParamValueTraceAndEscaping(t *testing.T) {
 	unmatchedFacts, err := newTestClient(t).Get(unmatched).
 		PathValue(Public(unmatched)).
 		PathParamValue("unused", Public("ignored")).
-		compileRequestPlan()
+		compilePlan()
 	require.NoError(t, err)
 	unmatchedParam := findPathParamTrace(unmatchedFacts.pathTrace.params, "unused")
 	require.NotNil(t, unmatchedParam)
@@ -251,7 +251,7 @@ func TestRequestPlanPathTraceTracksBasePathProvenance(t *testing.T) {
 			for name, value := range test.params {
 				builder.PathParam(name, value)
 			}
-			facts, err := builder.compileRequestPlan()
+			facts, err := builder.compilePlan()
 			require.NoError(t, err)
 			assert.Equal(t, test.requestAbsolute, facts.pathTrace.requestAbsolute)
 			assert.Equal(t, test.basePathActive, facts.pathTrace.basePathActive)
@@ -262,7 +262,7 @@ func TestRequestPlanPathTraceTracksBasePathProvenance(t *testing.T) {
 
 func TestRequestPlanSnapshotsFormValues(t *testing.T) {
 	builder := newTestClient(t).Post("https://example.test").FormFieldValue("a", Public("first")).FormFieldValue("a", Public("second"))
-	facts, err := builder.compileRequestPlan()
+	facts, err := builder.compilePlan()
 	require.NoError(t, err)
 	delivery, err := builder.compileDeliverySnapshot()
 	require.NoError(t, err)
@@ -273,7 +273,7 @@ func TestRequestPlanSnapshotsFormValues(t *testing.T) {
 		encoded, err := io.ReadAll(body.body)
 		require.NoError(t, err)
 		assert.Equal(t, "a=first&a=second", string(encoded))
-		projected, err := projectRequestPreparation(t.Context(), plan, 100)
+		projected, err := projectPreparation(t.Context(), plan, 100)
 		require.NoError(t, err)
 		assert.Equal(t, encoded, projected.Body().Data().Bytes())
 	}
@@ -296,7 +296,7 @@ func TestRequestPlanDoesNotCallDeliveryCollaborators(t *testing.T) {
 	builder.auth = auth
 
 	assert.NotPanics(t, func() {
-		plan, err := builder.compileRequestPlan()
+		plan, err := builder.compilePlan()
 		require.NoError(t, err)
 		require.NotNil(t, plan)
 	})
@@ -329,7 +329,7 @@ func TestRequestPlanMapsMethodAndURLFailuresToCreationSentinel(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			plan, err := test.builder.compileRequestPlan()
+			plan, err := test.builder.compilePlan()
 			assert.Nil(t, plan)
 			assert.ErrorIs(t, err, ErrRequestCreationFailed)
 			assert.NotContains(t, err.Error(), "password")
@@ -343,12 +343,12 @@ func TestRequestPlanKeepsTypedAndReaderSourcesBorrowed(t *testing.T) {
 	reader := &planCountingReader{}
 	builder := newTestClient(t).Post("https://example.test").JSON(typed)
 
-	plan, err := builder.compileRequestPlan()
+	plan, err := builder.compilePlan()
 	require.NoError(t, err)
 	assert.Same(t, typed, plan.body.value)
 
 	builder.Reader(reader, "application/octet-stream")
-	plan, err = builder.compileRequestPlan()
+	plan, err = builder.compilePlan()
 	require.NoError(t, err)
 	assert.Same(t, reader, plan.body.value)
 }
@@ -359,7 +359,7 @@ func TestRequestPlanCompilationDefersStaticBodyValidation(t *testing.T) {
 		JSON(struct{}{}).
 		DelHeader("Content-Type")
 
-	facts, err := builder.compileRequestPlan()
+	facts, err := builder.compilePlan()
 	require.NoError(t, err)
 	require.NotNil(t, facts)
 	assert.Equal(t, requestBodyJSON, facts.body.kind)

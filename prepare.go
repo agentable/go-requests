@@ -367,14 +367,14 @@ func (b *RequestBuilder) Prepare(ctx context.Context, opts PrepareOptions) (*Req
 	if b.preparationErr != nil {
 		return nil, &preparationRetainedError{class: b.preparationErrClass}
 	}
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	if opts.MaxPreparedBodyBytes < 0 {
 		return nil, ErrPreparationInvalidBudget
 	}
 
-	facts, err := b.compileRequestPlan()
+	facts, err := b.compilePlan()
 	if err != nil {
 		return nil, sanitizePreparationCompileError(err)
 	}
@@ -384,7 +384,7 @@ func (b *RequestBuilder) Prepare(ctx context.Context, opts PrepareOptions) (*Req
 	if err := validatePreparationEligibility(ctx, facts); err != nil {
 		return nil, err
 	}
-	return projectRequestPreparation(ctx, facts, opts.MaxPreparedBodyBytes)
+	return projectPreparation(ctx, facts, opts.MaxPreparedBodyBytes)
 }
 
 func sanitizePreparationCompileError(err error) error {
@@ -397,7 +397,7 @@ func sanitizePreparationCompileError(err error) error {
 	return ErrRequestCreationFailed
 }
 
-func preparationCheckpoint(ctx context.Context) error {
+func checkPrepareContext(ctx context.Context) error {
 	if ctx == nil {
 		return ErrRequestCreationFailed
 	}
@@ -450,7 +450,7 @@ func validatePreparationEligibility(ctx context.Context, plan *requestPlan) erro
 	}
 	for i, param := range plan.pathTrace.params {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return err
 			}
 		}
@@ -479,8 +479,8 @@ func validatePreparationEligibility(ctx context.Context, plan *requestPlan) erro
 	return nil
 }
 
-func projectRequestPreparation(ctx context.Context, plan *requestPlan, budget int64) (*RequestPreparation, error) {
-	if err := preparationCheckpoint(ctx); err != nil {
+func projectPreparation(ctx context.Context, plan *requestPlan, budget int64) (*RequestPreparation, error) {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	target, err := projectPreparedTarget(ctx, plan)
@@ -507,7 +507,7 @@ func projectRequestPreparation(ctx context.Context, plan *requestPlan, budget in
 	if err != nil {
 		return nil, err
 	}
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	return &RequestPreparation{
@@ -531,7 +531,7 @@ func projectPreparedTarget(ctx context.Context, plan *requestPlan) (PreparedTarg
 	pathPublic := plan.pathTrace.path.isPublic() && !plan.pathTrace.basePathPrivate
 	for i, param := range plan.pathTrace.params {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return PreparedTarget{}, err
 			}
 		}
@@ -552,23 +552,23 @@ func projectPreparedQuery(ctx context.Context, values []requestOccurrence) ([]Pr
 	grouped := make(map[string][]requestOccurrence)
 	for i, occurrence := range values {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return nil, err
 			}
 		}
 		grouped[occurrence.name] = append(grouped[occurrence.name], occurrence)
 	}
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	names := slices.Sorted(maps.Keys(grouped))
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	result := make([]PreparedOccurrence, 0, len(names))
 	for i, name := range names {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -576,7 +576,7 @@ func projectPreparedQuery(ctx context.Context, values []requestOccurrence) ([]Pr
 		prepared := make([]PreparedString, len(occurrences))
 		for j, occurrence := range occurrences {
 			if j%64 == 0 {
-				if err := preparationCheckpoint(ctx); err != nil {
+				if err := checkPrepareContext(ctx); err != nil {
 					return nil, err
 				}
 			}
@@ -596,7 +596,7 @@ func projectPreparedHeaders(ctx context.Context, plan *requestPlan) ([]PreparedH
 	groups := make(map[string]*preparedHeaderGroup)
 	for i, occurrence := range plan.headers {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -614,18 +614,18 @@ func projectPreparedHeaders(ctx context.Context, plan *requestPlan) ([]PreparedH
 			groups[key] = &preparedHeaderGroup{name: "Authorization"}
 		}
 	}
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, nil, err
 	}
 	keys := slices.Sorted(maps.Keys(groups))
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, nil, err
 	}
 	result := make([]PreparedHeader, 0, len(keys))
 	lookup := make(map[string]PreparedHeader, len(keys))
 	for i, key := range keys {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -645,7 +645,7 @@ func projectPreparedHeaderValues(
 	ctx context.Context,
 	name string,
 	occurrences []requestOccurrence,
-	bodyMediaType string,
+	mediaType string,
 ) ([]PreparedString, error) {
 	if len(occurrences) == 0 {
 		return []PreparedString{preparedRedactedString()}, nil
@@ -653,17 +653,17 @@ func projectPreparedHeaderValues(
 	values := make([]PreparedString, len(occurrences))
 	for i, occurrence := range occurrences {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return nil, err
 			}
 		}
-		if isCredentialRequestHeader(name) || strings.EqualFold(name, "Cookie") {
+		if isCredentialHeader(name) || strings.EqualFold(name, "Cookie") {
 			values[i] = preparedRedactedString()
 			continue
 		}
 		if strings.EqualFold(name, "Content-Type") {
-			if i == 0 && bodyMediaType != "" {
-				values[i] = preparedPresentString(bodyMediaType)
+			if i == 0 && mediaType != "" {
+				values[i] = preparedPresentString(mediaType)
 				continue
 			}
 			values[i] = preparedRedactedString()
@@ -682,17 +682,17 @@ func projectPreparedOrderedHeaders(
 	if ordered == nil {
 		return nil, nil
 	}
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	entries := ordered.Entries()
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	result := make([]PreparedHeader, 0, len(entries))
 	for i, entry := range entries {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -700,7 +700,7 @@ func projectPreparedOrderedHeaders(
 		header, hasSemantic := semantic[strings.ToLower(entry.Key)]
 		for j := range values {
 			if j%64 == 0 {
-				if err := preparationCheckpoint(ctx); err != nil {
+				if err := checkPrepareContext(ctx); err != nil {
 					return nil, err
 				}
 			}
@@ -726,7 +726,7 @@ func projectPreparedCookies(ctx context.Context, values []requestCookieOccurrenc
 	result := make([]PreparedCookie, 0, len(values))
 	for i, occurrence := range values {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -784,14 +784,14 @@ func projectPreparedBody(ctx context.Context, body requestBodyPlan, budget int64
 		if !allPublic {
 			return result, nil
 		}
-		if err := preparationCheckpoint(ctx); err != nil {
+		if err := checkPrepareContext(ctx); err != nil {
 			return PreparedBody{}, err
 		}
 		values := make(url.Values, len(body.formOccurrences))
 		var lowerBound int64
 		for i, occurrence := range body.formOccurrences {
 			if i%64 == 0 {
-				if err := preparationCheckpoint(ctx); err != nil {
+				if err := checkPrepareContext(ctx); err != nil {
 					return PreparedBody{}, err
 				}
 			}
@@ -800,7 +800,7 @@ func projectPreparedBody(ctx context.Context, body requestBodyPlan, budget int64
 			exceedsBudget = exceedsBudget || addPreparedFormLength(&lowerBound, 1, budget)
 			exceedsBudget = exceedsBudget || addPreparedFormLength(&lowerBound, int64(len(occurrence.value.rawValue())), budget)
 			if exceedsBudget {
-				if err := preparationCheckpoint(ctx); err != nil {
+				if err := checkPrepareContext(ctx); err != nil {
 					return PreparedBody{}, err
 				}
 				return PreparedBody{}, ErrPreparationBodyTooLarge
@@ -836,7 +836,7 @@ func preparedFormAllPublic(ctx context.Context, occurrences []requestBodyFormOcc
 	}
 	for i, occurrence := range occurrences {
 		if i%64 == 0 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return false, err
 			}
 		}
@@ -848,14 +848,14 @@ func preparedFormAllPublic(ctx context.Context, occurrences []requestBodyFormOcc
 }
 
 func retainPreparedBytes(ctx context.Context, data []byte, budget int64) (PreparedBytes, error) {
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return PreparedBytes{}, err
 	}
 	if int64(len(data)) > budget {
 		return PreparedBytes{}, ErrPreparationBodyTooLarge
 	}
 	prepared := preparedPresentBytes(data)
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return PreparedBytes{}, err
 	}
 	return prepared, nil
@@ -887,7 +887,7 @@ func prepareMultipartManifest(ctx context.Context, multipart *Multipart) (*Prepa
 	if multipart == nil {
 		return nil, fmt.Errorf("%w: multipart body", ErrInvalidConfigValue)
 	}
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	if multipart.canReplay && multipart.replayMaxBytes < 0 {
@@ -897,18 +897,18 @@ func prepareMultipartManifest(ctx context.Context, multipart *Multipart) (*Prepa
 		return nil, fmt.Errorf("%w: multipart boundary", ErrInvalidConfigValue)
 	}
 	keys := slices.Sorted(maps.Keys(multipart.fields))
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	manifest := &PreparedMultipart{fields: make([]PreparedOccurrence, 0, len(keys))}
 	for i, key := range keys {
-		if err := preparationCheckpoint(ctx); err != nil {
+		if err := checkPrepareContext(ctx); err != nil {
 			return nil, err
 		}
 		values := make([]PreparedString, len(multipart.fields[key]))
 		for j := range values {
 			if j%64 == 0 {
-				if err := preparationCheckpoint(ctx); err != nil {
+				if err := checkPrepareContext(ctx); err != nil {
 					return nil, err
 				}
 			}
@@ -916,14 +916,14 @@ func prepareMultipartManifest(ctx context.Context, multipart *Multipart) (*Prepa
 		}
 		manifest.fields = append(manifest.fields, PreparedOccurrence{name: key, values: values})
 		if i%64 == 63 {
-			if err := preparationCheckpoint(ctx); err != nil {
+			if err := checkPrepareContext(ctx); err != nil {
 				return nil, err
 			}
 		}
 	}
 	manifest.files = make([]PreparedMultipartFile, len(multipart.parts))
 	for i, part := range multipart.parts {
-		if err := preparationCheckpoint(ctx); err != nil {
+		if err := checkPrepareContext(ctx); err != nil {
 			return nil, err
 		}
 		if part.Field == "" || isNilInterface(part.Body) {
@@ -934,7 +934,7 @@ func prepareMultipartManifest(ctx context.Context, multipart *Multipart) (*Prepa
 		}
 		manifest.files[i] = PreparedMultipartFile{field: part.Field}
 	}
-	if err := preparationCheckpoint(ctx); err != nil {
+	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
 	return manifest, nil

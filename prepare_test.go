@@ -409,14 +409,14 @@ func TestRequestPreparationPathProjectionChecksContext(t *testing.T) {
 	}
 
 	builder := newTestClient(t).Get(path.String()).PathValue(Public(path.String())).PathParams(params)
-	facts, err := builder.compileRequestPlan()
+	facts, err := builder.compilePlan()
 	require.NoError(t, err)
 	for i := range facts.pathTrace.params {
 		facts.pathTrace.params[i].value = Public("approved")
 	}
 
 	ctx := &stepCancelContext{cancelAfter: 1}
-	_, err = projectRequestPreparation(ctx, facts, 0)
+	_, err = projectPreparation(ctx, facts, 0)
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
@@ -656,7 +656,7 @@ func TestRequestPreparationParity(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			builder, sourceReads := test.build(newTestClient(t))
-			facts, err := builder.compileRequestPlan()
+			facts, err := builder.compilePlan()
 			require.NoError(t, err)
 			require.NotNil(t, facts)
 			delivery, err := builder.compileDeliverySnapshot()

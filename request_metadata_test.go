@@ -180,11 +180,11 @@ func TestTaggedMetadataPathValueDoesNotChangeResolverSemantics(t *testing.T) {
 }
 
 func TestCredentialRequestHeadersRemainPrivateCandidates(t *testing.T) {
-	assert.True(t, isCredentialRequestHeader("Authorization"))
-	assert.True(t, isCredentialRequestHeader("authorization"))
-	assert.True(t, isCredentialRequestHeader("Proxy-Authorization"))
-	assert.True(t, isCredentialRequestHeader("proxy-authorization"))
-	assert.False(t, isCredentialRequestHeader("X-Request-ID"))
+	assert.True(t, isCredentialHeader("Authorization"))
+	assert.True(t, isCredentialHeader("authorization"))
+	assert.True(t, isCredentialHeader("Proxy-Authorization"))
+	assert.True(t, isCredentialHeader("proxy-authorization"))
+	assert.False(t, isCredentialHeader("X-Request-ID"))
 }
 
 func TestBuiltInAuthShapeDoesNotCallAuthMethods(t *testing.T) {

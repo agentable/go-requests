@@ -50,7 +50,7 @@ go-requests/
 ├── request_value.go # Owner disclosure values and safe formatting
 ├── request_plan.go  # Shared private request facts for Preview, Prepare, and delivery
 ├── request_preview.go # Detached structural request projection and policy-filtered accessors
-├── request_preparation.go # Detached sanitized no-send projection and retained-byte inspection
+├── prepare.go       # Detached sanitized no-send projection and retained-byte inspection
 ├── body.go          # Request body selection, encoding, snapshots, and replay preparation
 ├── delivery.go      # Request-local delivery policy, retries, and buffered/stream dispatch
 ├── response.go      # Buffered responses, decoding helpers, save, TLS, and line iteration

@@ -114,14 +114,14 @@ func (m *requestMetadata) queryValues() url.Values {
 func (m *requestMetadata) setHeader(name string, value Value) {
 	m.deleteHeaders(name)
 	m.headers = append(m.headers, requestOccurrence{
-		name:  canonicalRequestHeaderName(name),
+		name:  canonicalHeaderName(name),
 		value: value,
 	})
 }
 
 func (m *requestMetadata) addHeader(name string, value Value) {
 	m.headers = append(m.headers, requestOccurrence{
-		name:  canonicalRequestHeaderName(name),
+		name:  canonicalHeaderName(name),
 		value: value,
 	})
 }
@@ -222,7 +222,7 @@ func (m *requestMetadata) clone() requestMetadata {
 	return clone
 }
 
-func canonicalRequestHeaderName(name string) string {
+func canonicalHeaderName(name string) string {
 	if canonical := http.CanonicalHeaderKey(name); canonical != "" {
 		return canonical
 	}
@@ -233,9 +233,9 @@ func equalHeaderName(left, right string) bool {
 	return strings.EqualFold(left, right)
 }
 
-// isCredentialRequestHeader identifies request headers whose values must not
+// isCredentialHeader identifies request headers whose values must not
 // be disclosed through an owner-tagged metadata path.
-func isCredentialRequestHeader(name string) bool {
+func isCredentialHeader(name string) bool {
 	return equalHeaderName(name, "Authorization") ||
 		equalHeaderName(name, "Proxy-Authorization")
 }

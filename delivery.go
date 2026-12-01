@@ -86,7 +86,7 @@ func (b *RequestBuilder) compileDeliverySnapshot() (*deliverySnapshot, error) {
 	}
 
 	snap := b.client.snapshot()
-	plan, err := b.compileRequestPlanSnapshot(snap)
+	plan, err := b.compilePlanFrom(snap)
 	if err != nil {
 		if creation, ok := errors.AsType[*requestPlanCreationError](err); ok {
 			if snap.logger != nil {

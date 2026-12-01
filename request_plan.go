@@ -67,18 +67,18 @@ type requestPathParamTrace struct {
 	fragmentOccurrences  int
 }
 
-// compileRequestPlan builds shared facts using one client snapshot. It defers
+// compilePlan builds shared facts using one client snapshot. It defers
 // delivery-specific body validation and snapshotting to the delivery exit.
-func (b *RequestBuilder) compileRequestPlan() (*requestPlan, error) {
+func (b *RequestBuilder) compilePlan() (*requestPlan, error) {
 	if b == nil || b.client == nil {
 		return nil, fmt.Errorf("%w: request plan client", ErrInvalidConfigValue)
 	}
-	return b.compileRequestPlanSnapshot(b.client.snapshot())
+	return b.compilePlanFrom(b.client.snapshot())
 }
 
-// compileRequestPlanSnapshot compiles shared facts from the client snapshot
+// compilePlanFrom uses the client snapshot
 // already captured by the caller, keeping each exit's snapshot boundary intact.
-func (b *RequestBuilder) compileRequestPlanSnapshot(snap clientSnapshot) (*requestPlan, error) { //nolint:gocritic // A client snapshot is intentionally copied at the request boundary.
+func (b *RequestBuilder) compilePlanFrom(snap clientSnapshot) (*requestPlan, error) { //nolint:gocritic // A client snapshot is intentionally copied at the request boundary.
 	builderMetadata := snapshotBuilderMetadata(b)
 	targetSnapshot := snapshotRequestTarget(b)
 	requestPath := targetSnapshot.resolvedPath()
@@ -100,12 +100,12 @@ func (b *RequestBuilder) compileRequestPlanSnapshot(snap clientSnapshot) (*reque
 
 	headers := mergePlanHeaderOccurrences(clientMetadata.headers, builderMetadata.headers)
 	for i := range headers {
-		if isCredentialRequestHeader(headers[i].name) {
+		if isCredentialHeader(headers[i].name) {
 			headers[i].value = privateRequestValue(headers[i].value.rawValue())
 		}
 	}
 	orderedHeaders := compileOrderedHeaders(snap.orderedHeaders, b.orderedHeaders, builderMetadata.headers)
-	semanticHeaders := requestOccurrencesHeaderValues(headers)
+	semanticHeaders := headersFromOccurrences(headers)
 	syncOrderedHeaderValues(orderedHeaders, semanticHeaders)
 	clientOrderedHeaders := cloneOrderedHeaders(snap.orderedHeaders)
 	requestOrderedHeaders := cloneOrderedHeaders(b.orderedHeaders)
@@ -141,7 +141,7 @@ func (p *requestPlan) bodyPreflightHeaders() http.Header {
 	if p == nil {
 		return nil
 	}
-	return requestOccurrencesHeaderValues(p.requestMetadata.headers)
+	return headersFromOccurrences(p.requestMetadata.headers)
 }
 
 type requestPlanCreationError struct {
@@ -402,7 +402,7 @@ func mergePlanHeaderOccurrences(client, request []requestOccurrence) []requestOc
 	return append(merged, cloneRequestOccurrences(request)...)
 }
 
-func requestOccurrencesHeaderValues(occurrences []requestOccurrence) http.Header {
+func headersFromOccurrences(occurrences []requestOccurrence) http.Header {
 	headers := make(http.Header, len(occurrences))
 	for _, occurrence := range occurrences {
 		headers.Add(occurrence.name, occurrence.value.rawValue())
@@ -475,9 +475,9 @@ func compileCookieOccurrences(client, request requestMetadata) []requestCookieOc
 		}
 		layers = append(layers, layer)
 	}
-	appendCookieLayer(headerCookies(requestOccurrencesHeaderValues(clientHeaders)))
+	appendCookieLayer(headerCookies(headersFromOccurrences(clientHeaders)))
 	appendTaggedCookieLayer(client.cookies)
-	appendCookieLayer(headerCookies(requestOccurrencesHeaderValues(requestHeaders)))
+	appendCookieLayer(headerCookies(headersFromOccurrences(requestHeaders)))
 	appendTaggedCookieLayer(request.cookies)
 	return mergeCookieOccurrences(layers...)
 }
@@ -530,7 +530,7 @@ func (p *requestPlan) projectStructural(ctx context.Context) (*RequestPreview, e
 		return nil, err
 	}
 
-	semanticHeaders := requestOccurrencesHeaderValues(p.headers)
+	semanticHeaders := headersFromOccurrences(p.headers)
 	if clientAuth || requestAuth {
 		semanticHeaders.Set("Authorization", "preview-redacted")
 	}

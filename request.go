@@ -206,18 +206,18 @@ func (b *RequestBuilder) DelPathParam(key ...string) *RequestBuilder {
 	return b
 }
 
-func resolveRequestURL(baseURL, requestPath string, queryValues url.Values) (*url.URL, error) {
+func resolveRequestURL(baseURL, requestPath string, params url.Values) (*url.URL, error) {
 	requestURL, err := url.Parse(requestPath)
 	if err != nil {
 		return nil, err
 	}
 	if requestURL.IsAbs() || baseURL == "" {
-		if len(queryValues) != 0 {
+		if len(params) != 0 {
 			if _, err := url.ParseQuery(requestURL.RawQuery); err != nil {
 				return nil, err
 			}
 		}
-		addQueryValues(requestURL, queryValues)
+		addQueryValues(requestURL, params)
 		return requestURL, nil
 	}
 
@@ -240,7 +240,7 @@ func resolveRequestURL(baseURL, requestPath string, queryValues url.Values) (*ur
 	}
 	resolved.Path = path
 	resolved.RawPath = rawPath
-	addQueryValues(resolved, queryValues)
+	addQueryValues(resolved, params)
 	return resolved, nil
 }
 
@@ -264,12 +264,12 @@ func joinEscapedURLPath(basePath, requestPath string) (string, string, error) {
 	return path, escaped, nil
 }
 
-func addQueryValues(requestURL *url.URL, queryValues url.Values) {
-	if len(queryValues) == 0 {
+func addQueryValues(requestURL *url.URL, params url.Values) {
+	if len(params) == 0 {
 		return
 	}
 	query := requestURL.Query()
-	for key, values := range queryValues {
+	for key, values := range params {
 		for _, value := range values {
 			query.Add(key, value)
 		}
@@ -306,8 +306,8 @@ func (b *RequestBuilder) QueryValue(key string, value Value) *RequestBuilder {
 }
 
 // QueriesStruct adds query parameters to the request based on a struct tagged with url tags.
-func (b *RequestBuilder) QueriesStruct(queryStruct any) *RequestBuilder {
-	values, err := query.Values(queryStruct)
+func (b *RequestBuilder) QueriesStruct(params any) *RequestBuilder {
+	values, err := query.Values(params)
 	if err != nil {
 		b.setPreparationError(err, preparationErrorClassUnknown)
 		if b.client.logger != nil {
@@ -508,13 +508,13 @@ func applyPlanAuthAndHeaders(
 	generatedContentType string,
 ) *http.Request {
 	orderedHeaders := cloneOrderedHeaders(plan.orderedHeaders)
-	clientHeaders := requestOccurrencesHeaderValues(plan.clientMetadata.headers)
+	clientHeaders := headersFromOccurrences(plan.clientMetadata.headers)
 	addHeaderValues(req.Header, clientHeaders, plan.clientOrderedHeaders)
 	if plan.clientAuth != nil {
 		plan.clientAuth.Apply(req)
 	}
 
-	requestHeaders := requestOccurrencesHeaderValues(plan.requestMetadata.headers)
+	requestHeaders := headersFromOccurrences(plan.requestMetadata.headers)
 	overlayHeaderValues(req.Header, requestHeaders, plan.requestOrderedHeaders)
 	if plan.body.generatedContentType && generatedContentType != "" {
 		deleteHeaderValues(req.Header, "Content-Type")

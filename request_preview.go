@@ -431,7 +431,7 @@ func (b *RequestBuilder) Preview(ctx context.Context) (*RequestPreview, error) {
 		return nil, err
 	}
 
-	plan, err := b.compileRequestPlanSnapshot(snap)
+	plan, err := b.compilePlanFrom(snap)
 	if err != nil {
 		if _, ok := errors.AsType[*requestPlanCreationError](err); ok {
 			return nil, ErrRequestCreationFailed
