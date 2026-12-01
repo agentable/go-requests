@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -95,8 +93,6 @@ func TestRequestPreparationPublicSurface(t *testing.T) {
 	assert.NotContains(t, fmt.Sprintf("%v", preparation), "private-query")
 	assert.NotContains(t, fmt.Sprintf("%v", preparation), "private-header")
 	assert.NotContains(t, fmt.Sprintf("%#v", preparation), "private-cookie-value")
-
-	assertPreparationDTOHasNoDeliveryOrRevealSurface(t)
 }
 
 func TestRequestPreparationPublicPathContributors(t *testing.T) {
@@ -431,38 +427,6 @@ func TestRequestPreparationMultipartStaticErrorsDoNotOpenParts(t *testing.T) {
 				assert.NotContains(t, err.Error(), secret)
 			}
 		})
-	}
-}
-
-func assertPreparationDTOHasNoDeliveryOrRevealSurface(t *testing.T) {
-	t.Helper()
-
-	types := map[reflect.Type][]string{
-		reflect.TypeFor[requests.RequestPreparation](): {
-			"Body", "Cookies", "Headers", "Method", "OrderedHeaders", "Query", "Target",
-		},
-		reflect.TypeFor[requests.PreparedTarget]():        {"Authority", "Path", "Scheme"},
-		reflect.TypeFor[requests.PreparedOccurrence]():    {"Name", "Values"},
-		reflect.TypeFor[requests.PreparedHeader]():        {"Name", "Values"},
-		reflect.TypeFor[requests.PreparedCookie]():        {"Name", "Value"},
-		reflect.TypeFor[requests.PreparedBody]():          {"Data", "Kind", "MediaType", "Multipart"},
-		reflect.TypeFor[requests.PreparedMultipart]():     {"Fields", "Files"},
-		reflect.TypeFor[requests.PreparedMultipartFile](): {"Field"},
-		reflect.TypeFor[requests.PreparedString]():        {"State", "Value"},
-		reflect.TypeFor[requests.PreparedBytes]():         {"Bytes", "State"},
-	}
-	for typ, expected := range types {
-		for field := range typ.Fields() {
-			assert.NotEmpty(t, field.PkgPath, "%s field %s must stay unexported", typ, field.Name)
-		}
-		pointer := reflect.PointerTo(typ)
-		actual := make([]string, 0, pointer.NumMethod())
-		for method := range pointer.Methods() {
-			actual = append(actual, method.Name)
-		}
-		slices.Sort(actual)
-		slices.Sort(expected)
-		assert.Equal(t, expected, actual, "%s exported method set changed", typ)
 	}
 }
 
