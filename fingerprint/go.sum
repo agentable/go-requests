@@ -1,7 +1,7 @@
-github.com/agentable/go-orderedobject v0.3.9 h1:dTq4Yu+OHvxJ9RMe4D4/oO4gHZVQidLKttTfVuCY+ZY=
-github.com/agentable/go-orderedobject v0.3.9/go.mod h1:N53EGHC6WjslYlPhdy/LCfUTp47s2e0euYnOu66cfyc=
-github.com/agentable/go-requests v0.1.41 h1:MoP4gnoB6ZiJiwrcpQmAKg21CnM9lqs4a/MkpjxdCg0=
-github.com/agentable/go-requests v0.1.41/go.mod h1:eKjXBaGy7OkeJ/DnzelW7C7brNvO3BLgcm1pHoHh90k=
+github.com/agentable/go-orderedobject v0.1.0 h1:uekhkRZsXHqgv5L2hnfIDQITC4EFGH0a7RnyW6zHM5o=
+github.com/agentable/go-orderedobject v0.1.0/go.mod h1:N53EGHC6WjslYlPhdy/LCfUTp47s2e0euYnOu66cfyc=
+github.com/agentable/go-requests v0.1.42 h1:31C6eaV4mqU9T1mEzbGaWZzF0b6gwSQekymeeDX91nk=
+github.com/agentable/go-requests v0.1.42/go.mod h1:8lu7nPAAjFmHUaT05Y9FZqzKpENUaalkxJCOUFwuR6o=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=
 github.com/andybalholm/brotli v1.3.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
 github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
