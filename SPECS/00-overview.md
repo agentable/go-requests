@@ -1,87 +1,65 @@
-# Requests Overview
+# HTTP request lifecycle
 
-## Overview
+Applications reuse a client across outbound HTTP requests. A request builder
+captures one operation and lets a caller inspect its intent before dispatch.
+Delivery returns a buffered value or a stream the caller closes. Applications
+decide whether to deliver and how to consume the result.
 
-`requests` defines a fluent HTTP client around `Client`, `RequestBuilder`,
-`Response`, and `StreamResponse`, with detached `RequestPreview` and
-`RequestPreparation` values for two different kinds of pre-delivery
-inspection. This spec defines the package boundaries and the request
-lifecycle that the other `SPECS/*.md` files refine.
+## Contract index
 
-## Public Model
+| Concern | Authority | Evidence |
+| --- | --- | --- |
+| Consumer outcomes and lifecycle | This document | [Example](../examples/fetch-post/main_test.go) |
+| Config, TLS, redirects, proxy, and integration ownership | [Client API](20-client-api-specs.md) | [Client tests](../client_test.go) |
+| Builder terms, disclosure, body data, and errors | [Builder API](21-request-builder-api-specs.md) | [Preparation tests](../prepare_test.go) · [Request tests](../request_test.go) |
+| Buffered result, decoding and storage | [Response API](22-response-api-specs.md) | [Response tests](../response_test.go) |
+| Streaming ownership and cleanup | [Streaming](23-streaming-api-specs.md) | [Stream tests](../stream_test.go) |
+| Diagnostics, profiles, and defaults | [Logging](24-logging-api-specs.md) · [Profiles](25-profile-api-specs.md) · [Defaults](30-defaults.md) | [Client tests](../client_test.go) |
+| Architecture and public integration decisions | This document · [Public surface](31-public-surface-decisions.md) | [Manifests](../go.mod) · [Release procedure](../RELEASE.md) |
+| Middleware, retry, timeout, and cancellation | [Middleware](40-middleware-architecture-specs.md) · [Delivery](41-retry-and-delivery-specs.md) | [Delivery tests](../delivery_test.go) · [Retry tests](../retry_test.go) |
+| Coding and verification | [Agent guide](../Agents.md#coding-rules) · [Verification](#verification) | [Taskfile](../Taskfile.yml) |
 
-- `Client` owns reusable configuration: base URL, default headers and cookies, auth, retry policy, codecs, logger, and transport settings.
-- `RequestBuilder` owns one outbound request's method, path, request-local
-  metadata, body, timeout, retries, buffered response limit, and middleware.
-- `RequestPreview` is a detached, policy-filtered projection of a builder before
-  delivery. It is a value result, not a fifth delivery lifecycle or a prepared
-  request.
-- `RequestPreparation` is a detached, retained-byte-limited, policy-filtered
-  projection that may inspect library-owned body data without entering delivery. Its
-  exit-specific preflight runs before the shared request-plan compile. It does not
-  call unknown auth implementations, consume opaque readers, or open borrowed
-  multipart parts.
-  Typed JSON/XML/YAML bodies remain structural and are never encoded by Prepare.
-  It is not an `http.Request`, a replay handle, or a sendable request.
-- `Response` exposes the buffered result of one `Send` call.
-- `StreamResponse` exposes the unbuffered result of one `SendStream` call.
-- Middleware, redirect policies, and proxy selection affect request delivery. They do not change the public roles of `Client`, `RequestBuilder`, `Response`, or `StreamResponse`.
+## Public model
 
-> **Why**: Shared state belongs on `Client`, while request-specific state belongs on `RequestBuilder`. This keeps reuse predictable and makes the point where defaults become fixed explicit.
->
-> **Rejected**: A single mutable object that mixes reusable client policy with one-shot request state.
+| Owner | Role |
+| --- | --- |
+| `Client` | Validated shared configuration, including codecs and transport policy |
+| `RequestBuilder` | Mutable one-request method, path, metadata, body and delivery overrides |
+| `RequestPreview` | Detached structure and policy-filtered metadata |
+| `RequestPreparation` | Detached sanitized values and budgeted, explicitly approved body bytes |
+| `Response` | Buffered result whose transport body the library has closed |
+| `StreamResponse` | Unbuffered result whose successful body the caller closes |
 
-## Request Lifecycle
+Construct with `New`, then create a builder with `Request(method, path)` or a
+verb helper. Choose `Preview` for structure or `Prepare` for approved values
+before deciding whether to deliver. Call `Send` or `SendStream` separately to
+start delivery. Each exit reads a snapshot of client settings, and a delivery
+attempt resolves path, query, body, and metadata before entering its middleware
+and transport. [Caller examples](../README.md)
 
-1. Construct a client with `New`.
-2. Create a builder with `Request(method, path)` or an HTTP verb helper such as `Get` or `Post`.
-3. Populate request-local state on the builder.
-4. Optionally call `Preview(ctx)` to obtain a detached structural projection.
-   Preview does not send, consume, or freeze the builder, and it does not run
-   delivery collaborators.
-5. Optionally call `Prepare(ctx, opts)` to obtain a detached, retained-byte-limited
-   preparation projection. Preparation may inspect only the body collaborators
-   named by `SPECS/21-request-builder-api-specs.md`; it never enters delivery.
-6. Call `Send(ctx)` for a buffered response or `SendStream(ctx)` for a
-   caller-owned stream. These operations snapshot the client state before
-   dispatch.
-7. Resolve path, query, body, auth, headers, and cookies from the builder plus
-   the client snapshot.
-8. Execute middleware and retry policy around the transport attempt.
-9. Return a `Response` with a buffered body or a `StreamResponse` with an open
-   body the caller must close.
+## Architecture
 
-## Boundary Rules
+The root owns construction, request facts, inspection, delivery policy, and
+response lifetime. Shared static request facts drive all exits. Delivery alone
+owns request body materialization, auth application, middleware, retries, and
+transport dispatch. Inspection returns detached values and leaves those
+collaborators untouched.
 
-- `SPECS/20-client-api-specs.md` defines reusable client configuration and transport policy.
-- `SPECS/21-request-builder-api-specs.md` defines request construction and per-request overrides.
-- `SPECS/22-response-api-specs.md` defines buffered response behavior.
-- `SPECS/23-streaming-api-specs.md` defines streaming delivery.
-- `SPECS/40-middleware-architecture-specs.md` defines middleware composition.
-- `SPECS/41-retry-and-delivery-specs.md` defines retries and delivery timing.
-- `SPECS/25-profile-api-specs.md` defines coherent client identity profiles.
-- `SPECS/31-public-surface-decisions.md` defines cross-cutting public API
-  surface decisions and forbidden removed-surface aliases.
+Go's `net/http` owns baseline client and transport behavior. Ordered metadata
+uses OrderedObject so the semantic `http.Header` view can coexist with caller
+order intent. Codecs and query encoders remain attached to client or builder
+semantics. The [defaults](30-defaults.md) define policy the library adds.
 
-`SPECS/21-request-builder-api-specs.md` is the canonical authority for the
-`RequestPreview` and `RequestPreparation` results, their disclosure policy,
-and their no-delivery boundaries.
+Keep browser profiles in `browser/`, uTLS handshakes in `fingerprint/`, and
+QUIC transport in `http3/`. These modules depend on the core and carry their
+own dependencies. Keep the core usable without the optional modules. The
+caller owns the lifetime of a borrowed custom transport.
+[Client API](20-client-api-specs.md) · [Profiles](25-profile-api-specs.md)
 
-## Forbidden
+## Verification
 
-- Do not put one-shot request state on `Client` when it belongs on `RequestBuilder`.
-- Do not assume mutating `Client` after `Send` starts can change an in-flight request.
-- Do not treat `RequestPreview` as an exact wire request, a post-middleware
-  request, or a sendable prepared request.
-- Do not treat `RequestPreparation` as an exact wire request, a post-middleware
-  request, a replayable body, or a sendable request.
-- Do not define the same public rule in multiple specs; each concept belongs in exactly one file.
-
-## Contract Invariants
-
-- The client, builder, buffered response, and stream response roles are distinct.
-- The snapshot point is explicit.
-- Preview is a detached, no-delivery projection and does not alter the builder.
-- Preparation is a detached, retained-byte-limited, no-delivery projection and does not alter
-  the builder.
-- Delivery concerns are delegated to the dedicated specs.
+Run `task verify:all` from the repository root for local-source tests, vet,
+lint, and vulnerability scanning. Run `GOWORK=off task verify:all` and
+`GOWORK=off task test:published` from the same directory to verify the released
+module graph. Local HTTP and protocol tests exercise transport behavior,
+inspection purity, response closure, and replay.

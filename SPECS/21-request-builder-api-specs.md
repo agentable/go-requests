@@ -129,306 +129,94 @@ cleanup obligation.
 
 ## Request Preparation
 
-`Prepare(ctx, opts)` is the retained-byte-limited, no-send projection for callers that need
-selected request data before deciding whether to deliver it:
+`Prepare(ctx, PrepareOptions{MaxPreparedBodyBytes: n})` returns
+`(*RequestPreparation, error)`. The retained byte budget is non-negative.
+Zero permits no retained body bytes. For public text or bytes, a known size
+over budget returns `ErrPreparationBodyTooLarge`. For all-public form data,
+an overflow-safe lower bound based on names, values, and separators can
+reject the form before encoding. Accepted input uses `url.Values.Encode`
+ordering and escaping, then checks the final size. The budget applies to
+`PreparedBody.Data`. Memory used by encoding or by the caller before
+`PublicPayload` is outside that scope.
 
-```go
-preparation, err := client.Post("/resources").
-	TextValue(Public("already-approved body")).
-	Prepare(ctx, PrepareOptions{MaxPreparedBodyBytes: 1 << 20})
-```
+### Inspection and ownership
 
-The public shape is:
+Validate the receiver, retained builder error, context, and budget before
+projection work. Compile one snapshot of request facts, including method and
+URL preflight, before checking static body and target eligibility. Inspect
+only approved library-owned text, bytes, or all-public form values. Delivery
+owns body encoding and replay, middleware, auth execution, cookie jars,
+retry, redirects, proxy selection, logging, and transport.
 
-```go
-type PrepareOptions struct { MaxPreparedBodyBytes int64 }
+| Selected body | Preparation result |
+| --- | --- |
+| Public text or owned bytes | Present data when within the retained byte limit |
+| Typed JSON, XML, or YAML | Structural kind and media type with redacted data. Encoder and marshal hooks remain unused |
+| Opaque reader | Structural selection with redacted data and no source calls |
+| Multipart | Structural field names, occurrence counts, and file field order. Filename and part content type remain withheld. Preparation can validate static header syntax without opening a part |
+| URL-encoded form | Present encoded bytes only if at least one occurrence is owner-approved and every occurrence is public |
+| Legacy text, bytes, or empty form | Selected body with redacted data |
 
-func (b *RequestBuilder) Prepare(
-	ctx context.Context,
-	opts PrepareOptions,
-) (*RequestPreparation, error)
-```
+Basic, bearer and custom auth values and their non-nil pointer forms are
+recognized by shape. Static field validation produces a redacted
+Authorization occurrence for valid auth. Unknown active auth is
+`ErrPreparationNotPreparable`. No auth method is invoked.
 
-`MaxPreparedBodyBytes` MUST be non-negative; zero means that no body bytes may be
-retained, and there is no unbounded preparation mode. The budget applies only to
-bytes retained in a present `PreparedBody.Data`: public Text/Bytes with known
-size are rejected before inspection when over the limit. For an all-public form,
-Prepare first computes an overflow-safe raw-byte lower bound from each occurrence
-(`name` bytes + `=` + `value` bytes, plus `&` between occurrences). When that
-lower bound already exceeds the budget, Prepare returns
-`ErrPreparationBodyTooLarge` before calling `url.Values.Encode`. Otherwise the
-standard library remains the only final encoder: its existing ordering and
-escaping are used, and the encoded result is rejected if its length exceeds the
-retained budget. The lower bound does not account for escaping expansion, so the
-final retained-byte check remains mandatory. The budget is not a
-transient-allocation limit. Legacy/private/redacted bodies and typed
-JSON/XML/YAML bodies are never opened or encoded and do not consume this retained
-byte budget, and multipart manifest metadata is not body data. The first version
-has no unknown-size retained body source; opaque readers remain structural and
-redacted without being read.
-The budget does not claim to bound allocations made by the caller before
-`PublicPayload`.
+### Projection and disclosure
 
-Preparation has four phases:
+The detached result exposes method, resolved target, query, semantic and
+ordered headers, cookies, and selected body facts. Target offers scheme,
+authority, and a policy-filtered path. The result provides inspection
+accessors only. The body kind vocabulary is shared with Preview.
 
-1. exit-specific preflight validates the receiver, retained errors, context, and
-   options subject to the required safety order below;
-2. `compile` snapshots builder/client-owned values and metadata into one private
-   request plan and performs method/URL preflight first; the Prepare/Send exit
-   then performs static semantic body validation without recompiling facts;
-3. `optional inspect` reads only library-owned memory snapshots whose data was
-   explicitly marked Public (through `TextValue` or `BytesPayload`, where the
-   latter receives an owned `PublicPayload`), or all-Public form bytes, subject
-   to the budget; typed JSON/XML/YAML bodies remain structural and are never
-   encoded;
-4. `sanitized project` returns detached values carrying their disclosure state.
+`PreparedString` and `PreparedBytes` distinguish `redacted` and `present`.
+Zero values are redacted and contain no private raw value. Present empty
+values remain distinguishable. An absent selection belongs to its enclosing
+structure, such as a nil multipart manifest or empty query list. Accessors
+return detached slices and bytes.
 
-Preparation has zero root-library delivery activity. It MUST NOT invoke
-middleware, cookie jars, retry/backoff callbacks, redirect policies, proxy
-selectors, loggers, transports, response handling, or standard-library request
-serialization. Unknown/caller-defined `AuthMethod` implementations are not
-preparable in this version and are rejected during Prepare before it calls
-`Valid` or `Apply`. Opaque one-shot readers remain structural body selections:
-Prepare returns redacted body data and calls neither `Read`, `ReadAt`, `Seek`, nor
-`Close`. Prepare never calls
-an encoder or typed value marshal hook. Multipart
-preparation is always structural: it does not create a boundary, producer, or
-part reader, and its body data is redacted. The package's `BasicAuth`,
-`BearerAuth`, and `CustomAuth` are built-in auth shapes. Both their value and
-non-nil pointer forms are recognized; their current non-empty field invariants
-are checked directly, without calling methods. Valid shapes contribute only a
-redacted Authorization occurrence without calling `Valid` or `Apply`.
+| Data | Rule |
+| --- | --- |
+| Scheme and authority | Preserve resolved spelling, including ports and IPv6 brackets. Omit userinfo. Missing relative-target components are empty structural strings |
+| Path | Use the resolved `EscapedPath`. Publish it as one value only when the outer path and every actual pathname parameter contribution are public and no private base pathname contributes |
+| Query | Sort resolved keys lexically. Preserve value append order and disclosure per occurrence after base, path and builder composition |
+| Headers and cookies | Treat ordinary values as private. Credential headers and compound `Cookie` values stay private even through owner-aware header setters. An explicitly owner-marked cookie value can be present |
+| Body media | Project only generated library media types. Caller headers and reader-supplied types remain private. Multipart keeps its base media type without a generated boundary |
+| Multipart | Project structural field names and occurrence counts. A file row exposes only its field name and order |
 
-`RequestPreparation` is detached and immutable. Its exact accessor surface is
-defined by this specification.
-It contains only method, target/path, ordered query
-occurrences, semantic and ordered headers, cookies, body kind/media/data, and a
-structural multipart manifest. It MUST NOT contain a raw URL, `url.URL`, URL
-reassembly method, `*http.Request`, reader, `GetBody`, length, replayability,
-factory, source, cleanup handle, or send capability.
+A non-empty base path other than `/` contributes private path data. An absolute
+request overrides the base path. Only actual pathname replacements affect the
+pathname's disclosure, and owner-marking the outer path applies only to the
+pathname. Query and fragment replacements, absent matches, and userinfo do not
+publish path data. A private substitution in scheme, authority, or a query name
+fails closed. Fragments never enter the projection. Structural names must be
+safe to expose.
 
-The detached DTO surface is:
+The closed set of generated body media types comprises `application/json`,
+`application/xml`, `application/yaml`, `text/plain`,
+`application/x-www-form-urlencoded`, and `multipart/form-data`. Explicit
+`Content-Type` values stay private even when owner-marked or spelled like a
+generated type. Byte and reader selections expose no generated media type.
 
-```go
-type PreparedValueState string
+### Errors and cancellation
 
-const (
-	PreparedValueRedacted PreparedValueState = "redacted"
-	PreparedValuePresent PreparedValueState = "present"
-)
+Observe context after retained errors and at checkpoints between bounded
+projection loops. Preparation uses the caller context and creates no
+request-local delivery deadline. Report `ErrPreparationInvalidBudget`,
+`ErrPreparationBodyTooLarge`, or `ErrPreparationNotPreparable` for the matching
+condition. Preserve cancellation and deadline classifications.
 
-type PreparedString struct { /* private */ }
-func (v PreparedString) State() PreparedValueState
-func (v PreparedString) Value() string
+Method or URL preflight and nil context return `ErrRequestCreationFailed`
+without exposing raw URL errors. Invalid static multipart structure returns
+`ErrInvalidConfigValue` with fixed text. Missing semantic Content-Type for a
+typed selection returns `ErrUnsupportedContentType`; after the builder
+removes its generated type, a client default alone is insufficient. Retained
+builder errors use fixed text, preserving only package-owned classifications.
+Inspection errors withhold caller URL, payload and collaborator causes.
 
-type PreparedBytes struct { /* private */ }
-func (v PreparedBytes) State() PreparedValueState
-func (v PreparedBytes) Bytes() []byte
-
-type PreparedTarget struct { /* private */ }
-func (t PreparedTarget) Scheme() string // empty when not applicable
-func (t PreparedTarget) Authority() string // empty when not applicable; no userinfo
-func (t PreparedTarget) Path() PreparedString
-
-type PreparedOccurrence struct { /* private */ }
-func (o PreparedOccurrence) Name() string
-func (o PreparedOccurrence) Values() []PreparedString
-
-type PreparedHeader struct { /* private */ }
-func (h PreparedHeader) Name() string
-func (h PreparedHeader) Values() []PreparedString
-
-type PreparedCookie struct { /* private */ }
-func (c PreparedCookie) Name() string
-func (c PreparedCookie) Value() PreparedString
-
-type PreparedBody struct { /* private */ }
-func (b PreparedBody) Kind() PreviewBodyKind
-func (b PreparedBody) MediaType() string
-func (b PreparedBody) Data() PreparedBytes
-func (b PreparedBody) Multipart() *PreparedMultipart
-
-type PreparedMultipart struct { /* private */ }
-func (m *PreparedMultipart) Fields() []PreparedOccurrence
-func (m *PreparedMultipart) Files() []PreparedMultipartFile
-
-type PreparedMultipartFile struct { /* private */ }
-func (f PreparedMultipartFile) Field() string
-
-type RequestPreparation struct { /* private */ }
-func (p *RequestPreparation) Method() string
-func (p *RequestPreparation) Target() PreparedTarget
-func (p *RequestPreparation) Query() []PreparedOccurrence
-func (p *RequestPreparation) Headers() []PreparedHeader
-func (p *RequestPreparation) OrderedHeaders() []PreparedHeader
-func (p *RequestPreparation) Cookies() []PreparedCookie
-func (p *RequestPreparation) Body() PreparedBody
-```
-
-`PreparedBody.Kind` intentionally reuses `PreviewBodyKind`: both projections report
-the same selected body vocabulary, while their value/disclosure contracts remain
-separate. This is a shared vocabulary, not a promise that either DTO can be
-converted into the other.
-
-Zero `PreparedString`/`PreparedBytes` is redacted; present empty values remain
-distinguishable through `State`. Redacted means a selected or potentially
-present value was withheld; non-applicable absence is represented by its owning
-structure (for example `PreparedBody.Kind()==PreviewBodyNone`, empty query/
-header/cookie slices, a nil multipart manifest, or an empty string for a known
-absent media type). `Value` and `Bytes` return an empty value unless present,
-and `Bytes` always returns a clone. All slices and nested values are detached.
-The detached DTOs retain no private raw value: redacted `PreparedString` and
-`PreparedBytes` contain only their state and an empty payload, while public values
-are present only because the owner supplied a capability. Their ordinary default
-formatting therefore cannot expose a withheld value; input-side `Value` and
-`Payload` keep the fixed safe formatter. `PreparedTarget.Path` is a whole-value
-projection: it is present only when the owner supplied `PathValue(Public(...))`
-for the outer path and every actual pathname parameter contribution is public
-through `PathParamValue` or absent, otherwise it is redacted. An ordinary private
-`PathParam` therefore keeps the resulting pathname redacted. The disclosure applies
-only to the resolved pathname; query values remain separate occurrences and values
-parsed from a legacy `Path` or absolute URL stay Private unless independently
-owner-marked with `QueryValue(Public(...))`. A fragment is never projected.
-When present, the pathname uses the resolved `url.URL.EscapedPath()` spelling,
-including the resolver's existing escaping, rather than raw input text.
-`Scheme` and `Authority` follow the
-resolved `url.URL.Host` spelling, including explicit ports and IPv6 brackets,
-with `Scheme` using the resolved scheme; authority omits userinfo and does not
-add a default port or canonicalize case. If a private path parameter contributes
-to scheme, authority, or a query name because it was written inside the legacy
-target string, Prepare fails closed with `ErrPreparationNotPreparable` rather
-than exposing that structural component. A private substitution occurring only
-in userinfo remains omitted: userinfo is never part of the preparation DTO and
-does not independently trigger this failure.
-When a relative target has no scheme or authority, that component is
-non-applicable and is returned as an empty structural string; it is not a
-disclosed empty data value.
-
-`RequestPreparation.Query()` returns resolved semantic query occurrences, not
-encoded URL tokens. Occurrences are ordered by query key in the same lexical
-order as `url.Values.Encode`; repeated values for one key retain the resolver's
-append order after base/request-path/builder precedence is applied. The order is
-not caller map iteration order or cross-key owner call order.
-
-`PreparedMultipartFile.Field` is a structural multipart field name, like a
-query or header name; callers MUST NOT put secrets in structural names.
-The multipart file projection exposes only its structural field name and insertion
-order. Filename and caller-supplied part content type are not retained or exposed
-in the first version. Prepare may validate filename Content-Disposition parameter
-syntax and part MIME syntax without opening a part, but never returns their values or copies them into error text; deeper
-producer or wire failures remain delivery-owned.
-
-Disclosure is occurrence-level. Legacy string, map, header, cookie, and form
-values are Private. Typed JSON/XML/YAML values remain borrowed sources and are
-never data-projected by Prepare. Text/Bytes owner setters derive an internal
-public source fact from the tagged `Value`/`Payload` at the selection boundary;
-that fact is not a general sensitivity map or a public raw accessor. The
-owner-aware setter siblings defined by this specification use the `Public`
-capability; there is no `Private`
-constructor because legacy setters already provide the private operation. A
-private inner occurrence always taints a composed form/body value, and a public
-outer value cannot relabel it. Query occurrences remain independently tagged
-within one key.
-Structural names (including multipart field names), methods, and the closed set
-of library-generated base media types are public schema. `PreparedBody.MediaType`
-returns only that fixed set
-(`application/json`, `application/xml`, `application/yaml`, `text/plain`,
-`application/x-www-form-urlencoded`, or `multipart/form-data` without a
-boundary) for the selected library vocabulary. It is empty for Bytes, Reader,
-or a body whose only media type came from an explicit caller header; it never
-echoes `Reader` content types, explicit `Content-Type` headers, client defaults,
-or codec/caller strings. The package never guesses a
-safe substring from a private raw URL or path. An explicit `Content-Type` header
-participates in normal metadata precedence and is treated as data for taint
-accounting, but Prepare never projects its value, even when it was supplied
-through `Public`. A generated `Content-Type` for a library body selection may
-be projected as the same closed schema value; an explicit header or Reader
-content type remains redacted even when its spelling matches that set. When a
-multipart boundary is generated only during delivery, the detached preparation
-retains the base `multipart/form-data` media type but never exposes the final
-boundary-bearing header value.
-If a URL-encoded form mixes public and private
-fields, its `PreparedBody.Data` is redacted as a whole because this DTO has no
-field-level form-data accessor.
-
-`Authorization` and `Proxy-Authorization` are always credential occurrences: an
-explicit `HeaderValue(Public(...))` cannot make either present in Prepare, and
-built-in auth only contributes a redacted Authorization occurrence. A compound
-`Cookie` header is likewise treated as one private header value; Prepare never
-parses it into public cookie values. `CookieValue(Public(...))` is the only owner
-operation that can make an explicit cookie value present.
-
-An empty legacy `Form` is a selected private empty body, not a public empty
-payload. A form can produce present bytes only when at least one actual form
-occurrence was supplied through the owner capability and every occurrence is
-public; absence of occurrences does not create a public capability.
-
-Base URL data remains private in Prepare. `PathValue(Public(...))` may publish the
-complete resolved pathname only when it covers the outer path and every actual
-pathname parameter contribution is public through `PathParamValue`; it does not
-authorize base URL data. `PathParamValue` is the owner-aware sibling of
-`PathParam`, and authorizes only that named parameter occurrence for pathname
-projection. The outer path still requires `PathValue(Public(...))`; a public
-parameter cannot relabel a private outer path or a private base pathname.
-The path taint rules are fixed: a non-empty base pathname is a private contribution,
-while an empty or `/` base pathname adds no private pathname; an absolute request URL
-overrides the base pathname; a path parameter taints the pathname only when its
-`{name}` placeholder in the pathname is actually replaced and its value is private,
-and an unmatched parameter (or a replacement occurring only in query/fragment text)
-is a no-op for pathname disclosure. A public path parameter does not taint the
-pathname or add a separate disclosure capability for query values, userinfo, or
-fragments; scheme, authority, and query-name exposure continues to follow the
-existing structural and fail-closed rules. `DelPathParam` removes both private
-and public parameter entries for the named keys.
-`PathValue(Public("/x?q=v"))` declares only pathname data, so its embedded query
-remains private. Any actual private pathname contribution redacts the whole resolved
-pathname. Query values are projected per occurrence: a private value is redacted
-without suppressing a public value with the same key. If the value is an absolute URL, scheme and authority remain structural
-facts rather than a new public absolute-target capability. The resolver still applies
-its existing absolute-over-base and query precedence rules; disclosure projection
-never guesses a safe substring after resolution. Fragment is omitted because it is
-not sent to an HTTP server.
-
-Prepare checks the caller context after retained builder errors and before doing
-projection work, and checks it between bounded projection loops. It does not
-inherit request-local delivery timeout or create a child context. Cancellation
-and deadline expiration are observed only at explicit context checkpoints, so
-they do not asynchronously preempt synchronous in-memory projection.
-`MaxPreparedBodyBytes` is the explicit retained-result bound. Observed context
-errors preserve the standard cancellation/deadline classifications.
-Prepare-specific inspection failures
-use three classifications: `ErrPreparationInvalidBudget`,
-`ErrPreparationNotPreparable`, and `ErrPreparationBodyTooLarge`. Eligibility is
-request-local: JSON/XML/YAML typed bodies
-remain redacted without invoking or rejecting any encoder, while their existing
-semantic `Content-Type` preflight still applies using the same request-local
-header view consumed by delivery body materialization; a client default alone
-does not satisfy the check after the builder removes its generated header.
-The check reports `ErrUnsupportedContentType` when absent. Active unknown auth and unsafe target
-substitution remain not-preparable; an opaque Reader is a redacted structural
-selection, not an eligibility failure.
-Retained fluent errors return fixed safe text without matching a Prepare-specific
-inspection sentinel; `errors.Is` may preserve retained package-owned classifications
-(`ErrInvalidConfigValue`, `ErrUnsupportedFormFieldsType`) or
-`ErrUnsupportedContentType` through a sanitized wrapper, never arbitrary collaborator causes or private
-data. Static invalid multipart structure uses `ErrInvalidConfigValue` with fixed
-text. Nil context returns `ErrRequestCreationFailed`; method/URL preflight
-returns that fixed sentinel directly without `Unwrap`/`As` access to
-`*url.Error`, path, or original URL text.
-
-The required safety ordering is: receiver, retained builder error, context, and
-negative budget before projection work; method/URL preflight before body activity;
-and current-plan eligibility before any encoder, reader, multipart producer, or part
-method. The implementation may test the relative ordering of static semantic body
-validation, eligibility, and budget overflow for parity, but those adjacent details
-are not additional public compatibility promises. Error text and error chains MUST
-not expose URL, body, or arbitrary collaborator causes.
-
-Preparation does not alter the builder and does not authorize a later send.
-`Send` or `SendStream` independently compiles and materializes its own delivery
-path. Preparation is a point-in-time inspection result; it does not promise that
-bytes produced by a later Send equal bytes inspected earlier when borrowed typed
-values or encoder state can change.
+The result is a point-in-time projection. A later `Send` or `SendStream`
+independently resolves its request, including mutable typed inputs and the
+state of provider-supplied encoders.
 
 ## Preparation Errors
 
@@ -445,8 +233,7 @@ Logging MAY report the failure but MUST NOT be its only caller-visible channel.
 
 ## Disclosure Capability
 
-The package keeps the existing fluent language and adds only explicit owner
-capabilities needed by Prepare:
+The owner-aware methods attach an explicit disclosure declaration to an input occurrence.
 
 ```go
 type Value struct { /* private */ }
@@ -472,11 +259,8 @@ Legacy entries remain valid and default to Private. Capability values have
 private fields, a private zero value, no raw accessor, no `Reveal`, and no
 value-revealing formatter or serializer; any default formatting path uses only a
 fixed disclosure-safe marker. `PublicPayload` copies caller bytes. Repeated owner
-values are expressed by repeated single-value calls; this version does not add
-map-based capability carriers. `GetBaseURL`, `WithBaseURL`, absolute URL
-resolution, and all existing verb helpers remain unchanged. Base URL disclosure,
-typed-body disclosure, and a public absolute-target constructor are intentionally
-deferred until a real owner callsite requires them.
+values use repeated single-value calls. Base URL and typed body values participate
+through their ordinary private setters.
 
 Owner siblings preserve the existing mutation language: `PathValue` replaces the
 complete selected path, and `PathParamValue` replaces the named path-parameter
