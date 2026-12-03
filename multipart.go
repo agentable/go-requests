@@ -87,7 +87,7 @@ func (m *Multipart) Replayable(maxBytes int64) *Multipart {
 	return m
 }
 
-func validateMultipartFileMetadata(part FilePart) error {
+func validateFilePartHeaders(part FilePart) error {
 	if value := mime.FormatMediaType("form-data", map[string]string{
 		"name":     part.Field,
 		"filename": part.Filename,
@@ -210,7 +210,7 @@ func writeFilePart(writer *mimeMultipart.Writer, part FilePart, lifecycle *multi
 	if isNilInterface(part.Body) {
 		return fmt.Errorf("%w: multipart body", ErrInvalidConfigValue)
 	}
-	if err := validateMultipartFileMetadata(part); err != nil {
+	if err := validateFilePartHeaders(part); err != nil {
 		return err
 	}
 

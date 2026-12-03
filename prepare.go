@@ -929,7 +929,7 @@ func prepareMultipartManifest(ctx context.Context, multipart *Multipart) (*Prepa
 		if part.Field == "" || isNilInterface(part.Body) {
 			return nil, fmt.Errorf("%w: multipart structure", ErrInvalidConfigValue)
 		}
-		if err := validateMultipartFileMetadata(part); err != nil {
+		if err := validateFilePartHeaders(part); err != nil {
 			return nil, err
 		}
 		manifest.files[i] = PreparedMultipartFile{field: part.Field}
