@@ -30,12 +30,12 @@ type requestTarget struct {
 	pathParams map[string]Value
 }
 
-func privateRequestValue(value string) Value {
+func privateValue(value string) Value {
 	return Value{value: value}
 }
 
 func newRequestTarget(path string) requestTarget {
-	return requestTarget{path: privateRequestValue(path)}
+	return requestTarget{path: privateValue(path)}
 }
 
 func (t *requestTarget) setPath(value Value) {
@@ -43,7 +43,7 @@ func (t *requestTarget) setPath(value Value) {
 }
 
 func (t *requestTarget) setPathParam(name, value string) {
-	t.setPathParamValue(name, privateRequestValue(value))
+	t.setPathParamValue(name, privateValue(value))
 }
 
 func (t *requestTarget) setPathParamValue(name string, value Value) {
@@ -61,7 +61,7 @@ func (t *requestTarget) setPathParams(values map[string]string) {
 		t.pathParams = make(map[string]Value, len(values))
 	}
 	for name, value := range values {
-		t.pathParams[name] = privateRequestValue(value)
+		t.pathParams[name] = privateValue(value)
 	}
 }
 
@@ -130,7 +130,7 @@ func (m *requestMetadata) setHeaders(headers http.Header) {
 	for name, values := range headers {
 		m.deleteHeaders(name)
 		for _, value := range values {
-			m.addHeader(name, privateRequestValue(value))
+			m.addHeader(name, privateValue(value))
 		}
 	}
 }

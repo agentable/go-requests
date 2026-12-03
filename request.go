@@ -171,7 +171,7 @@ func (b *RequestBuilder) Method(method string) *RequestBuilder {
 
 // Path sets the URL path for the request.
 func (b *RequestBuilder) Path(path string) *RequestBuilder {
-	b.target.setPath(privateRequestValue(path))
+	b.target.setPath(privateValue(path))
 	return b
 }
 
@@ -289,7 +289,7 @@ func (b *RequestBuilder) Queries(params url.Values) *RequestBuilder {
 
 // Query adds a single query parameter to the request.
 func (b *RequestBuilder) Query(key, value string) *RequestBuilder {
-	b.metadata.addQuery(key, privateRequestValue(value))
+	b.metadata.addQuery(key, privateValue(value))
 	return b
 }
 
@@ -323,7 +323,7 @@ func (b *RequestBuilder) Headers(headers http.Header) *RequestBuilder {
 	for key, values := range headers {
 		b.metadata.deleteHeaders(key)
 		for _, value := range values {
-			b.metadata.addHeader(key, privateRequestValue(value))
+			b.metadata.addHeader(key, privateValue(value))
 		}
 		if b.orderedHeaders != nil {
 			setOrderedHeaderValues(&b.orderedHeaders, key, values)
@@ -349,7 +349,7 @@ func (b *RequestBuilder) OrderedHeaders(headers *orderedobject.Object[[]string])
 			continue
 		}
 		for _, value := range entry.Value {
-			b.metadata.addHeader(entry.Key, privateRequestValue(value))
+			b.metadata.addHeader(entry.Key, privateValue(value))
 		}
 	}
 	return b
@@ -365,7 +365,7 @@ func (b *RequestBuilder) Header(key, value string) *RequestBuilder {
 }
 
 func (b *RequestBuilder) setHeader(key, value string) {
-	b.setHeaderValue(key, privateRequestValue(value))
+	b.setHeaderValue(key, privateValue(value))
 }
 
 func (b *RequestBuilder) setHeaderValue(key string, value Value) {
@@ -386,7 +386,7 @@ func (b *RequestBuilder) HeaderValue(key string, value Value) *RequestBuilder {
 
 // AddHeader adds a header to the request.
 func (b *RequestBuilder) AddHeader(key, value string) *RequestBuilder {
-	b.addHeaderValue(key, privateRequestValue(value))
+	b.addHeaderValue(key, privateValue(value))
 	if strings.EqualFold(key, "Content-Type") {
 		b.body.generatedContentType = false
 	}
@@ -439,7 +439,7 @@ func (b *RequestBuilder) Cookies(cookies map[string]string) *RequestBuilder {
 
 // Cookie appends a cookie occurrence, preserving repeated names in call order.
 func (b *RequestBuilder) Cookie(key, value string) *RequestBuilder {
-	b.cookieValue(key, privateRequestValue(value))
+	b.cookieValue(key, privateValue(value))
 	return b
 }
 

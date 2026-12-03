@@ -101,7 +101,7 @@ func (b *RequestBuilder) compilePlanFrom(snap clientSnapshot) (*requestPlan, err
 	headers := mergePlanHeaderOccurrences(clientMetadata.headers, builderMetadata.headers)
 	for i := range headers {
 		if isCredentialHeader(headers[i].name) {
-			headers[i].value = privateRequestValue(headers[i].value.rawValue())
+			headers[i].value = privateValue(headers[i].value.rawValue())
 		}
 	}
 	orderedHeaders := compileOrderedHeaders(snap.orderedHeaders, b.orderedHeaders, builderMetadata.headers)
@@ -375,7 +375,7 @@ func appendPrivateQueryValues(dst *[]requestOccurrence, values url.Values) {
 	for _, name := range keys {
 		entries := values[name]
 		for _, value := range entries {
-			*dst = append(*dst, requestOccurrence{name: name, value: privateRequestValue(value)})
+			*dst = append(*dst, requestOccurrence{name: name, value: privateValue(value)})
 		}
 	}
 }
@@ -452,7 +452,7 @@ func compileCookieOccurrences(client, request requestMetadata) []requestCookieOc
 			}
 			layer = append(layer, requestCookieOccurrence{
 				name:   cookie.Name,
-				value:  privateRequestValue(cookie.Value),
+				value:  privateValue(cookie.Value),
 				cookie: cloneCookie(cookie),
 			})
 		}

@@ -209,7 +209,7 @@ func (c *Client) setDefaultOrderedHeaders(headers *orderedobject.Object[[]string
 			continue
 		}
 		for _, value := range entry.Value {
-			c.metadata.addHeader(entry.Key, privateRequestValue(value))
+			c.metadata.addHeader(entry.Key, privateValue(value))
 		}
 	}
 }
@@ -219,7 +219,7 @@ func (c *Client) setDefaultHeader(key, value string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.metadata.setHeader(key, privateRequestValue(value))
+	c.metadata.setHeader(key, privateValue(value))
 	if c.orderedHeaders != nil {
 		setOrderedHeaderValues(&c.orderedHeaders, key, []string{value})
 	}
@@ -300,7 +300,7 @@ func (c *Client) setDefaultCookie(name, value string) {
 	defer c.mu.Unlock()
 
 	c.metadata.deleteCookies(name)
-	c.metadata.addCookie(name, privateRequestValue(value))
+	c.metadata.addCookie(name, privateValue(value))
 }
 
 func (c *Client) snapshot() clientSnapshot {

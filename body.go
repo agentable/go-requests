@@ -87,7 +87,7 @@ func (b *RequestBuilder) Form(v any) *RequestBuilder {
 		for _, value := range values {
 			plan.formOccurrences = append(plan.formOccurrences, requestBodyFormOccurrence{
 				name:  key,
-				value: privateRequestValue(value),
+				value: privateValue(value),
 			})
 		}
 	}
@@ -111,7 +111,7 @@ func (b *RequestBuilder) FormFields(fields any) *RequestBuilder {
 
 	for key, value := range values {
 		for _, v := range value {
-			b.addFormField(key, privateRequestValue(v))
+			b.addFormField(key, privateValue(v))
 		}
 	}
 	return b
@@ -121,7 +121,7 @@ func (b *RequestBuilder) FormFields(fields any) *RequestBuilder {
 // Without files, the resulting form body is buffered and safe to replay for retries.
 func (b *RequestBuilder) FormField(key, val string) *RequestBuilder {
 	b.activateForm()
-	b.addFormField(key, privateRequestValue(val))
+	b.addFormField(key, privateValue(val))
 	return b
 }
 
