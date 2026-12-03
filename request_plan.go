@@ -286,10 +286,10 @@ func cloneRequestBodyPlan(body requestBodyPlan) requestBodyPlan { //nolint:gocri
 	return clone
 }
 
-// validateDeliveryStaticFacts contains static checks for non-multipart body
+// validateNonMultipartBody contains static checks for non-multipart body
 // selections. Multipart has a separate delivery validator because part errors
 // must retain their materialization-time boundary.
-func validateDeliveryStaticFacts(body requestBodyPlan, headers http.Header) error { //nolint:gocritic // Static validation reads a detached plan snapshot only.
+func validateNonMultipartBody(body requestBodyPlan, headers http.Header) error { //nolint:gocritic // Static validation reads a detached plan snapshot only.
 	switch body.kind {
 	case requestBodyNone:
 		return nil

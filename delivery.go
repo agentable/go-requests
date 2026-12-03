@@ -99,7 +99,7 @@ func (b *RequestBuilder) compileDeliverySnapshot() (*deliverySnapshot, error) {
 		}
 		return nil, err
 	}
-	if err := validateDeliveryPreflightFacts(plan.body, plan.bodyPreflightHeaders()); err != nil {
+	if err := validateDeliveryBody(plan.body, plan.bodyPreflightHeaders()); err != nil {
 		if snap.logger != nil {
 			snap.logger.Errorf("Error preparing request body: %v", err)
 		}
@@ -120,13 +120,13 @@ func (b *RequestBuilder) compileDeliverySnapshot() (*deliverySnapshot, error) {
 	}, nil
 }
 
-// validateDeliveryPreflightFacts keeps delivery's historical error boundary.
+// validateDeliveryBody keeps delivery's historical error boundary.
 // Multipart part metadata is consumed by the producer during materialization;
 // only checks that the reader constructor itself performs synchronously belong
 // before openDelivery.
-func validateDeliveryPreflightFacts(body requestBodyPlan, headers http.Header) error { //nolint:gocritic // Validation consumes a detached plan snapshot without mutation.
+func validateDeliveryBody(body requestBodyPlan, headers http.Header) error { //nolint:gocritic // Validation consumes a detached plan snapshot without mutation.
 	if body.kind != requestBodyMultipart {
-		return validateDeliveryStaticFacts(body, headers)
+		return validateNonMultipartBody(body, headers)
 	}
 	if body.multipart == nil {
 		return previewInvalidBodyError()

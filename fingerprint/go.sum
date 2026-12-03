@@ -1,5 +1,5 @@
-github.com/agentable/go-orderedobject v0.1.0 h1:uekhkRZsXHqgv5L2hnfIDQITC4EFGH0a7RnyW6zHM5o=
-github.com/agentable/go-orderedobject v0.1.0/go.mod h1:N53EGHC6WjslYlPhdy/LCfUTp47s2e0euYnOu66cfyc=
+github.com/agentable/go-orderedobject v0.3.10 h1:AwgL4s+WlN+WO35t4KqGZUVM0AuL+kQBwsUaduQoLkA=
+github.com/agentable/go-orderedobject v0.3.10/go.mod h1:N53EGHC6WjslYlPhdy/LCfUTp47s2e0euYnOu66cfyc=
 github.com/agentable/go-requests v0.1.42 h1:31C6eaV4mqU9T1mEzbGaWZzF0b6gwSQekymeeDX91nk=
 github.com/agentable/go-requests v0.1.42/go.mod h1:8lu7nPAAjFmHUaT05Y9FZqzKpENUaalkxJCOUFwuR6o=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=
