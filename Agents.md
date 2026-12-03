@@ -34,7 +34,7 @@ checksum and atomic push sequence for a new version. [Release procedure](RELEASE
 
 ## Agent workflow
 
-1. Inspect the relevant spec, exported API, callers, and nearest behavior tests.
+1. Choose the [request lifecycle contract](SPECS/00-overview.md) for the affected exit. Trace its exported method through request construction and the nearest caller or behavior test.
 2. Use matching local reference code for design evidence. Check Resty for
    client and middleware patterns, Lathe for no-send projections,
    `req` for ordered header behavior, and `go-retryablehttp` for retry loops.
