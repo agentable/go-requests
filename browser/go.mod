@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/agentable/go-orderedobject v0.3.11
-	github.com/agentable/go-requests v0.1.43
+	github.com/agentable/go-requests v0.1.44
 	github.com/test-go/testify v1.1.4
 )
 
