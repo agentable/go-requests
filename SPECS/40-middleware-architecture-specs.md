@@ -1,6 +1,4 @@
-# Middleware Architecture Specs
-
-## Overview
+# Middleware composition
 
 Middleware wraps request execution. This spec defines the middleware signature, composition order, and the public behavior of the built-in middleware package.
 

@@ -1,6 +1,4 @@
-# Retry and Delivery Specs
-
-## Overview
+# Retries and delivery
 
 Retry behavior is part of request delivery. This spec defines `RetryPolicy`, attempt counts, retry conditions, backoff strategies, `Retry-After` handling, cancellation behavior, and request body replay.
 

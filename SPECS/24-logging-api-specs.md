@@ -1,6 +1,4 @@
-# Logging API Specs
-
-## Overview
+# Request logging
 
 Logging is optional and client-scoped. This spec defines the `Logger` contract, the package log levels, and the guarantees of the default logger.
 

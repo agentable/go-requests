@@ -1,6 +1,4 @@
-# Profile API Specs
-
-## Overview
+# Client profiles
 
 `Profile` expresses a coherent client identity as construction-time options. A
 profile may contribute default headers, ordered headers, protocol preferences,
@@ -51,7 +49,6 @@ The preset extensions determine the wire groups even when the caller sets
 explicit curve allowlist. For a managed client, `WithTLSHandshake(nil)` after the
 profile restores standard TLS. For a raw client, set
 `TLSClientConfig.CurvePreferences` on a standard `http.Transport`.
-[uTLS v1.8.2 evidence](https://github.com/agentable/go-requests/blob/712860edc6f8d22e534c4b6966ab8413aa137edc/reports/utls.md)
 
 Use `WithProfile(fingerprint.Chrome())` after any whole-client or transport
 replacement. The standalone `fingerprint.ConfigureTransport` helper mutates and

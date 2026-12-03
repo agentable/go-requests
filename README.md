@@ -5,7 +5,7 @@ and bounded buffered or streaming responses.
 
 ## Installation
 
-Requires Go 1.27.4 or newer.
+Use the Go toolchain specified in [go.mod](go.mod).
 
 ```bash
 go get github.com/agentable/go-requests
@@ -177,11 +177,9 @@ accepts a standard client. Retain any closable custom transport for the
 lifetime of clients that use it.
 [Client transport rules](SPECS/20-client-api-specs.md) · [Profiles](SPECS/25-profile-api-specs.md)
 
-## Verify changes
+## Choosing a response mode
 
-Run `task verify:all` from the repository root. See the module contracts and
-development guide for transport, response, logging, and middleware details.
-[Specifications](SPECS/00-overview.md) · [Agents.md](Agents.md)
+Use `Send` for bounded responses that need repeated reads or decoding. Use `SendStream` for incremental delivery and close the body when the consumer stops. [Request lifecycle](SPECS/00-overview.md)
 
 ## License
 

@@ -49,10 +49,3 @@ and error cleanup. [Client TLS](20-client-api-specs.md#custom-tls-handshakes)
 | `Response.Raw` and `StreamResponse.Raw` | Expose standard response state. A caller that mutates it owns the effects |
 | `GetTLSConfig` | Return a shallow TLS clone for the active standard transport. Collaborators retain the standard library's reference semantics |
 | `RoundRobinProxies` and `RandomProxies` | Construct selectors for `WithProxySelector` |
-
-## Release contract
-
-The root and all three extension modules share each coordinated release
-version. Each extension requires that root version, and all annotated tags
-point to one verified commit. Published module files use real versions.
-[Release procedure and checks](../RELEASE.md)

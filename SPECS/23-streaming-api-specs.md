@@ -1,6 +1,4 @@
-# Streaming API Specs
-
-## Overview
+# Owning a response stream
 
 Streaming is an explicit dispatch mode. `RequestBuilder.SendStream(ctx)` returns a `StreamResponse` with an open response body owned by the caller.
 

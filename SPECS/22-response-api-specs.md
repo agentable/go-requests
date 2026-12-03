@@ -1,6 +1,4 @@
-# Response API Specs
-
-## Overview
+# Reading a buffered response
 
 `Response` exposes the result of `RequestBuilder.Send`. This spec defines buffered response behavior, status helpers, decoding, saving, and line iteration.
 
@@ -44,10 +42,7 @@ Caller-owned response-body cleanup belongs exclusively to `StreamResponse`.
 >
 > **Rejected**: A hybrid response that partially buffers streamed data while also promising caller-owned streaming.
 
-Verification uses public `Send` tests for unlimited, under-limit,
-exactly-at-limit, declared oversize, and unknown-length oversize responses,
-plus cancellation and body-close ownership tests. `SendStream` ownership tests
-verify that a positive buffering limit does not pre-read or truncate streams.
+A response exactly at its buffering limit is admissible. Unknown-length responses must stop once observed bytes exceed the limit. Streaming never pre-reads or truncates bytes to enforce the buffered limit.
 
 ## Accessors and Status Helpers
 

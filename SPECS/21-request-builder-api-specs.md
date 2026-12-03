@@ -1,6 +1,4 @@
-# Request Builder API Specs
-
-## Overview
+# Building and inspecting requests
 
 `RequestBuilder` defines one outbound HTTP request. This spec defines path,
 metadata, body, timeout, middleware, retry, and dispatch behavior.
