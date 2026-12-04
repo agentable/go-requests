@@ -376,7 +376,7 @@ func (b *RequestBuilder) Prepare(ctx context.Context, opts PrepareOptions) (*Req
 
 	facts, err := b.compilePlan()
 	if err != nil {
-		return nil, sanitizePreparationCompileError(err)
+		return nil, redactPlanError(err)
 	}
 	if err := validatePreparationBodyShape(facts); err != nil {
 		return nil, err
@@ -387,7 +387,7 @@ func (b *RequestBuilder) Prepare(ctx context.Context, opts PrepareOptions) (*Req
 	return projectPreparation(ctx, facts, opts.MaxPreparedBodyBytes)
 }
 
-func sanitizePreparationCompileError(err error) error {
+func redactPlanError(err error) error {
 	if err == nil {
 		return nil
 	}

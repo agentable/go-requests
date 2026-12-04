@@ -28,7 +28,7 @@ checksum and atomic push sequence for a new version. [Release procedure](RELEASE
 | --- | --- |
 | Shared settings, request snapshots, standard transport | `client.go`, `client_option.go`, `transport.go`, `tls.go` |
 | Builder state, ordered metadata, body selection | `request.go`, `metadata.go`, `ordered_headers.go`, `body.go` |
-| Structural and disclosure-aware inspection | `request_plan.go`, `request_preview.go`, `prepare.go`, `request_value.go` |
+| Structural and disclosure-aware inspection | `plan.go`, `preview.go`, `prepare.go`, `disclosure.go` |
 | Delivery, replay, and response ownership | `delivery.go`, `retry.go`, `response.go`, `stream.go` |
 | Optional browser profiles, uTLS handshakes, and QUIC | `browser/`, `fingerprint/`, `http3/` |
 
