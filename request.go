@@ -39,11 +39,11 @@ const (
 )
 
 func sanitizeURLDiagnosticError(err error) error {
-	_, sanitized := sanitizeURLDiagnosticErrorTree(err)
+	_, sanitized := sanitizeErrorURLs(err)
 	return sanitized
 }
 
-func sanitizeURLDiagnosticErrorTree(err error) (bool, error) {
+func sanitizeErrorURLs(err error) (bool, error) {
 	if err == nil {
 		return false, nil
 	}
@@ -55,13 +55,13 @@ func sanitizeURLDiagnosticErrorTree(err error) (bool, error) {
 		}
 		clone := *wrapped
 		clone.URL = sanitizeDiagnosticURL(wrapped.URL)
-		_, clone.Err = sanitizeURLDiagnosticErrorTree(wrapped.Err)
+		_, clone.Err = sanitizeErrorURLs(wrapped.Err)
 		return true, &clone
 	case *net.OpError:
 		if wrapped == nil {
 			return false, err
 		}
-		changed, cause := sanitizeURLDiagnosticErrorTree(wrapped.Err)
+		changed, cause := sanitizeErrorURLs(wrapped.Err)
 		if !changed {
 			return false, err
 		}
@@ -72,11 +72,11 @@ func sanitizeURLDiagnosticErrorTree(err error) (bool, error) {
 		causes := wrapped.Unwrap()
 		sanitized := make([]error, len(causes))
 		for i, cause := range causes {
-			changed, child := sanitizeURLDiagnosticErrorTree(cause)
+			changed, child := sanitizeErrorURLs(cause)
 			sanitized[i] = child
 			if changed {
 				for j := i + 1; j < len(causes); j++ {
-					_, sanitized[j] = sanitizeURLDiagnosticErrorTree(causes[j])
+					_, sanitized[j] = sanitizeErrorURLs(causes[j])
 				}
 				return true, errors.Join(sanitized...)
 			}
@@ -84,7 +84,7 @@ func sanitizeURLDiagnosticErrorTree(err error) (bool, error) {
 		return false, err
 	case interface{ Unwrap() error }:
 		cause := wrapped.Unwrap()
-		changed, sanitized := sanitizeURLDiagnosticErrorTree(cause)
+		changed, sanitized := sanitizeErrorURLs(cause)
 		if !changed {
 			return false, err
 		}

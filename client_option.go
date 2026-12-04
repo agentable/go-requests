@@ -298,7 +298,7 @@ func WithRootCertificate(pemFilePath string) Option {
 // WithRootCertificateFromString sets the root certificate from a PEM string.
 func WithRootCertificateFromString(pemCerts string) Option {
 	return func(c *Client) error {
-		return c.setRootCertificateFromString(pemCerts)
+		return c.addRootCAsFromText(pemCerts)
 	}
 }
 

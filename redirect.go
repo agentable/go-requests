@@ -97,12 +97,12 @@ func stripSensitiveHeaders(h http.Header) {
 	}
 }
 
-func stripSensitiveHeadersOnRedirect(cur *http.Request, pre *http.Request) {
-	if sameOrigin(cur.URL, pre.URL) {
+func stripSensitiveHeadersOnRedirect(redirect, initial *http.Request) {
+	if sameOrigin(redirect.URL, initial.URL) {
 		return
 	}
 
-	stripSensitiveHeaders(cur.Header)
+	stripSensitiveHeaders(redirect.Header)
 }
 
 func sameOrigin(left, right *url.URL) bool {

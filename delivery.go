@@ -316,7 +316,7 @@ func (d *openedDelivery) do() (*http.Response, int, error) {
 					// already closed its body. Retain metadata without closing it twice.
 					resp.Body = http.NoBody
 				} else {
-					normalizeHTTP2NotModifiedBody(resp)
+					emptyHTTP2NotModifiedBody(resp)
 				}
 			}
 			diagnosticErr := sanitizeURLDiagnosticError(err)
@@ -402,7 +402,7 @@ type emptyResponseBody struct {
 	io.Closer
 }
 
-func normalizeHTTP2NotModifiedBody(resp *http.Response) {
+func emptyHTTP2NotModifiedBody(resp *http.Response) {
 	if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusNotModified || resp.ContentLength <= 0 {
 		return
 	}
@@ -552,7 +552,7 @@ func (b *RequestBuilder) SendStream(ctx context.Context) (*StreamResponse, error
 		resp.Body = http.NoBody
 		return response, errors.Join(err, closeErr)
 	}
-	normalizeHTTP2NotModifiedBody(resp)
+	emptyHTTP2NotModifiedBody(resp)
 	return response, nil
 }
 

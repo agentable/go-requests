@@ -105,8 +105,8 @@ func (c *Client) setTLSServerName(serverName string) error {
 	})
 }
 
-// setRootCertificateFromString loads root certificates from PEM text.
-func (c *Client) setRootCertificateFromString(pemCerts string) error {
+// addRootCAsFromText loads root certificates from PEM text.
+func (c *Client) addRootCAsFromText(pemCerts string) error {
 	return c.addRootCAs([]byte(pemCerts))
 }
 
