@@ -277,7 +277,7 @@ func (b *deliveryBody) Close() error {
 	return b.close()
 }
 
-func (b *deliveryBody) finishRawBody() {
+func (b *deliveryBody) closeAndWaitForReads() {
 	if b != nil {
 		_ = b.Close()
 		b.reads.active.Wait()
@@ -456,7 +456,7 @@ func (b *RequestBuilder) Send(ctx context.Context) (*Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer opened.rawBody.finishRawBody()
+	defer opened.rawBody.closeAndWaitForReads()
 	if opened.cancel != nil {
 		defer opened.cancel()
 	}
@@ -533,7 +533,7 @@ func (b *RequestBuilder) SendStream(ctx context.Context) (*StreamResponse, error
 		if opened.cancel != nil {
 			opened.cancel()
 		}
-		opened.rawBody.finishRawBody()
+		opened.rawBody.closeAndWaitForReads()
 		if err != nil {
 			return nil, errors.Join(err, opened.waitMultipart())
 		}
