@@ -98,12 +98,12 @@ func cloneTLSConfig(config *tls.Config) *tls.Config {
 	return config.Clone()
 }
 
-func cloneQUICConfig(config *quic.Config, enableDatagrams bool) *quic.Config {
+func cloneQUICConfig(config *quic.Config, forceDatagrams bool) *quic.Config {
 	if config == nil {
 		return nil
 	}
 	clone := config.Clone()
-	if enableDatagrams {
+	if forceDatagrams {
 		clone.EnableDatagrams = true
 	}
 	return clone
