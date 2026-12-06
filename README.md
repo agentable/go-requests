@@ -109,7 +109,7 @@ fmt.Println(string(preparation.Body().Data().Bytes())) // approved body
 Use `MaxPreparedBodyBytes` to limit bytes stored in the inspection result.
 Opaque readers and multipart files remain unread. Typed JSON, XML, and YAML
 appear as body structure without invoking an encoder.
-[Request building and disclosure](SPECS/21-request-builder-api-specs.md)
+[Request building and disclosure](SPECS/21-request-builder.md)
 
 ## Set delivery policy
 
@@ -134,7 +134,7 @@ fmt.Println(resp.StatusCode())
 Use `NoRetry()` to override client retries. A replayable body can be restored
 for another attempt. Opaque one-use bodies are attempted once. The client honors
 `Retry-After` on supported responses and reports errors while closing or
-recreating request bodies. [Retry and delivery](SPECS/41-retry-and-delivery-specs.md)
+recreating request bodies. [Retry and delivery](SPECS/41-delivery.md)
 
 ## Stream events
 

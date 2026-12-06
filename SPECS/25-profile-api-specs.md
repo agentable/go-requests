@@ -69,7 +69,7 @@ Profiles MAY contribute:
 - protocol preferences such as HTTP/2
 - TLS fingerprint configuration in extension modules
 
-Profiles MUST NOT apply request-local state. Request-local headers and ordered headers continue to override profile defaults according to `SPECS/21-request-builder-api-specs.md`.
+Profiles MUST NOT apply request-local state. Request-local headers and ordered headers continue to override profile defaults according to `SPECS/21-request-builder.md`.
 
 ## Package Boundary
 

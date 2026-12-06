@@ -69,7 +69,7 @@ A `Client` MAY define reusable defaults for:
 
 `RequestBuilder` dispatch applies these defaults. The metadata precedence and
 cookie-merge rules are owned by
-[`SPECS/21-request-builder-api-specs.md`](21-request-builder-api-specs.md).
+[`SPECS/21-request-builder.md`](21-request-builder.md).
 Client defaults are not mutated through public runtime setters; callers derive
 a modified client with `Clone(opts...)`.
 

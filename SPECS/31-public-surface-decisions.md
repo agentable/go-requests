@@ -6,14 +6,14 @@
 Verb helpers and `Request(method, path)` use the same builder construction.
 The method-first form follows standard HTTP call sites. Client-level options
 belong to construction and cloning, while delivery overrides belong to each
-builder. [Client API](20-client-api-specs.md) · [Builder API](21-request-builder-api-specs.md)
+builder. [Client API](20-client-api-specs.md) · [Builder API](21-request-builder.md)
 
 Typed body methods name the encoding and generated media type. Text, byte,
 reader, form and multipart helpers make ownership visible. Configure each
 client's codecs through `With*Encoder` and `With*Decoder`. `Encoder` owns
 encoding and typed body helpers own the wire media type. Instance-owned
 configuration prevents one caller from altering unrelated clients.
-[Body selection](21-request-builder-api-specs.md#body-selection-and-encoding)
+[Body selection](21-request-builder.md#body-selection-and-encoding)
 
 ## Inspection and delivery
 
@@ -21,14 +21,14 @@ configuration prevents one caller from altering unrelated clients.
 adds explicitly approved values under a retained-body-byte budget. Both return
 detached projections so review cannot accidentally invoke delivery or take
 ownership of a body source. The builder spec owns disclosure, privacy, and
-error classifications. [Request builder](21-request-builder-api-specs.md)
+error classifications. [Request builder](21-request-builder.md)
 
 Select buffered ownership with `Send` and streaming ownership with
 `SendStream`. Buffered helpers give callers copies of bytes and headers.
 Streaming helpers operate on the open response until the caller closes it.
 Use one `RetryPolicy` for retry count, backoff, condition, and Retry-After
 behavior. A request policy takes precedence over the client policy.
-[Buffered response](22-response-api-specs.md) · [Streaming](23-streaming-api-specs.md) · [Retrying](41-retry-and-delivery-specs.md)
+[Buffered response](22-response-api-specs.md) · [Streaming](23-streaming-api-specs.md) · [Retrying](41-delivery.md)
 
 ## Transport and integration
 

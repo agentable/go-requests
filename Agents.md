@@ -48,11 +48,11 @@ checksum and atomic push sequence for a new version. [Release procedure](RELEASE
 | --- | --- |
 | Consumer outcomes, module boundaries, and lifecycle | [Overview](SPECS/00-overview.md) |
 | Validated construction, TLS, proxy, and redirects | [Client](SPECS/20-client-api-specs.md) |
-| Builder, disclosure, body selection, and request exits | [Request builder](SPECS/21-request-builder-api-specs.md) |
+| Builder, disclosure, body selection, and request exits | [Request builder](SPECS/21-request-builder.md) |
 | Buffered and streaming ownership | [Response](SPECS/22-response-api-specs.md) · [Streaming](SPECS/23-streaming-api-specs.md) |
 | Logging, profiles, and defaults | [Logging](SPECS/24-logging-api-specs.md) · [Profiles](SPECS/25-profile-api-specs.md) · [Defaults](SPECS/30-defaults.md) |
 | Shared design decisions and escape hatches | [Public surface](SPECS/31-public-surface-decisions.md) |
-| Middleware, retry, cancellation, and cleanup | [Middleware](SPECS/40-middleware-architecture-specs.md) · [Delivery](SPECS/41-retry-and-delivery-specs.md) |
+| Middleware, retry, cancellation, and cleanup | [Middleware](SPECS/40-middleware-architecture-specs.md) · [Delivery](SPECS/41-delivery.md) |
 
 ## Coding rules
 

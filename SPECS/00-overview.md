@@ -11,12 +11,12 @@ decide whether to deliver and how to consume the result.
 | --- | --- |
 | Consumer outcomes and lifecycle | This document |
 | Config, TLS, redirects, proxy, and integration ownership | [Client API](20-client-api-specs.md) |
-| Builder terms, disclosure, body data, and errors | [Builder API](21-request-builder-api-specs.md) |
+| Builder terms, disclosure, body data, and errors | [Builder API](21-request-builder.md) |
 | Buffered result, decoding and storage | [Response API](22-response-api-specs.md) |
 | Streaming ownership and cleanup | [Streaming](23-streaming-api-specs.md) |
 | Diagnostics, profiles, and defaults | [Logging](24-logging-api-specs.md) · [Profiles](25-profile-api-specs.md) · [Defaults](30-defaults.md) |
 | Architecture and public integration decisions | This document · [Public surface](31-public-surface-decisions.md) |
-| Middleware, retry, timeout, and cancellation | [Middleware](40-middleware-architecture-specs.md) · [Delivery](41-retry-and-delivery-specs.md) |
+| Middleware, retry, timeout, and cancellation | [Middleware](40-middleware-architecture-specs.md) · [Delivery](41-delivery.md) |
 
 ## Public model
 

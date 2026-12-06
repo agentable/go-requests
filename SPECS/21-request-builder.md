@@ -124,7 +124,7 @@ regardless of the result's dynamic type. Multipart also borrows each
 or strings, supports explicit boundaries, and streams by default.
 `Replayable(maxBytes)` buffers parts during synchronous delivery
 materialization. The transport closes the outer request body per attempt or
-redirect hop. [Replay and cleanup](41-retry-and-delivery-specs.md#request-body-replay)
+redirect hop. [Replay and cleanup](41-delivery.md#request-body-replay)
 
 ## Disclosure capability
 
@@ -264,7 +264,7 @@ disables it. `RetryPolicy.Max` counts retries after the initial attempt,
 with zero allowing one total attempt. Replay restores the body through
 `GetBody` before retry and supplies the same byte-equivalent body for
 307 and 308 redirects. A retry that needs a one-shot body returns
-`ErrRequestBodyNotReplayable`. [Retry policy](41-retry-and-delivery-specs.md#retry-policy) · [Request body replay](41-retry-and-delivery-specs.md#request-body-replay)
+`ErrRequestBodyNotReplayable`. [Retry policy](41-delivery.md#retry-policy) · [Request body replay](41-delivery.md#request-body-replay)
 
 ## Dispatch
 
@@ -277,7 +277,7 @@ applies metadata and auth, and runs middleware and transport with the effective
 retry and redirect policy. `AddMiddleware` mutates in place without a fluent
 return value. URL preflight and terminal transport diagnostics withhold userinfo,
 query values, and fragments while preserving delivery error classification.
-[Middleware](40-middleware-architecture-specs.md) · [Delivery](41-retry-and-delivery-specs.md)
+[Middleware](40-middleware-architecture-specs.md) · [Delivery](41-delivery.md)
 
 `MaxResponseBodyBytes(n)` caps the final response buffered by `Send` after
 retries and redirects. Zero permits unlimited buffering. Exceeding the limit
@@ -293,7 +293,7 @@ until `StreamResponse.Close()` returns, even if response reads have reached EOF
 or the raw response body has been closed. Cancellation stops the library pipe.
 A blocked source read can delay cleanup beyond the deadline, so a caller-owned
 blocking source requires a way to unblock it.
-[Cancellation and cleanup](41-retry-and-delivery-specs.md#cancellation-and-cleanup)
+[Cancellation and cleanup](41-delivery.md#cancellation-and-cleanup)
 
 ## Verification
 
