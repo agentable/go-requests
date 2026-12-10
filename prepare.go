@@ -896,6 +896,9 @@ func prepareMultipartManifest(ctx context.Context, multipart *Multipart) (*Prepa
 	if multipart.boundary != "" && !validMultipartBoundary(multipart.boundary) {
 		return nil, fmt.Errorf("%w: multipart boundary", ErrInvalidConfigValue)
 	}
+	if err := multipart.validateFieldHeaders(); err != nil {
+		return nil, err
+	}
 	keys := slices.Sorted(maps.Keys(multipart.fields))
 	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err

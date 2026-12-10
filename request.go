@@ -206,42 +206,47 @@ func (b *RequestBuilder) DelPathParam(key ...string) *RequestBuilder {
 	return b
 }
 
-func resolveRequestURL(baseURL, requestPath string, params url.Values) (*url.URL, error) {
+func resolveRequestURL(baseURL, requestPath string, builder []requestOccurrence) (*url.URL, []requestOccurrence, error) {
 	requestURL, err := url.Parse(requestPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if requestURL.IsAbs() || baseURL == "" {
-		if len(params) != 0 {
-			if _, err := url.ParseQuery(requestURL.RawQuery); err != nil {
-				return nil, err
-			}
-		}
-		addQueryValues(requestURL, params)
-		return requestURL, nil
-	}
-
 	requestQuery, err := url.ParseQuery(requestURL.RawQuery)
 	if err != nil {
-		return nil, err
+		if !requestURL.IsAbs() || len(builder) != 0 {
+			return nil, nil, err
+		}
+		requestQuery = nil // An unmerged absolute URL keeps its raw query.
 	}
-	base, err := url.Parse(baseURL)
-	if err != nil {
-		return nil, err
-	}
-	resolved := base.Clone()
-	resolved.ForceQuery = base.ForceQuery || requestURL.ForceQuery
-	resolved.Fragment = requestURL.Fragment
-	addQueryValues(resolved, requestQuery)
 
-	path, rawPath, err := joinEscapedURLPath(base.EscapedPath(), requestURL.EscapedPath())
-	if err != nil {
-		return nil, err
+	resolved := requestURL
+	var baseQuery url.Values
+	if !requestURL.IsAbs() && baseURL != "" {
+		base, err := url.Parse(baseURL)
+		if err != nil {
+			return nil, nil, err
+		}
+		path, rawPath, err := joinEscapedURLPath(base.EscapedPath(), requestURL.EscapedPath())
+		if err != nil {
+			return nil, nil, err
+		}
+		baseQuery = base.Query()
+		resolved = base
+		resolved.Path = path
+		resolved.RawPath = rawPath
+		resolved.ForceQuery = base.ForceQuery || requestURL.ForceQuery
+		resolved.Fragment = requestURL.Fragment
 	}
-	resolved.Path = path
-	resolved.RawPath = rawPath
-	addQueryValues(resolved, params)
-	return resolved, nil
+
+	occurrences := compileQueryOccurrences(baseQuery, requestQuery, builder)
+	if len(builder) != 0 || resolved != requestURL && len(requestQuery) != 0 {
+		rawQuery, err := encodeQueryOccurrences(occurrences)
+		if err != nil {
+			return nil, nil, err
+		}
+		resolved.RawQuery = rawQuery
+	}
+	return resolved, occurrences, nil
 }
 
 func joinEscapedURLPath(basePath, requestPath string) (string, string, error) {
@@ -264,17 +269,39 @@ func joinEscapedURLPath(basePath, requestPath string) (string, string, error) {
 	return path, escaped, nil
 }
 
-func addQueryValues(requestURL *url.URL, params url.Values) {
-	if len(params) == 0 {
-		return
-	}
-	query := requestURL.Query()
-	for key, values := range params {
-		for _, value := range values {
-			query.Add(key, value)
+func encodeQueryOccurrences(occurrences []requestOccurrence) (string, error) {
+	var query strings.Builder
+	for i, occurrence := range occurrences {
+		if i != 0 {
+			query.WriteByte('&')
+		}
+		query.WriteString(url.QueryEscape(occurrence.name))
+		query.WriteByte('=')
+		value := occurrence.value.rawValue()
+		if occurrence.queryEncoded {
+			if !validEncodedQueryValue(value) {
+				return "", errors.New("invalid encoded query value")
+			}
+			query.WriteString(value)
+		} else {
+			query.WriteString(url.QueryEscape(value))
 		}
 	}
-	requestURL.RawQuery = query.Encode()
+	return query.String(), nil
+}
+
+func validEncodedQueryValue(value string) bool {
+	for i := range len(value) {
+		if value[i] <= ' ' || value[i] >= 0x7f {
+			return false
+		}
+		switch value[i] {
+		case '&', '=', ';', '#':
+			return false
+		}
+	}
+	_, err := url.QueryUnescape(value)
+	return err == nil
 }
 
 // Queries adds query parameters to the request.
@@ -289,7 +316,15 @@ func (b *RequestBuilder) Queries(params url.Values) *RequestBuilder {
 
 // Query adds a single query parameter to the request.
 func (b *RequestBuilder) Query(key, value string) *RequestBuilder {
-	b.metadata.addQuery(key, privateValue(value))
+	return b.QueryValue(key, privateValue(value))
+}
+
+// QueryEncoded appends one private query value that is already encoded.
+// It escapes key and sends value verbatim. DelQuery can remove the occurrence.
+// Invalid percent escapes, raw parameter delimiters (&, =, ;, #), and bytes
+// outside visible ASCII fail request URL preflight.
+func (b *RequestBuilder) QueryEncoded(key, value string) *RequestBuilder {
+	b.metadata.addQuery(key, privateValue(value), true)
 	return b
 }
 
@@ -301,7 +336,7 @@ func (b *RequestBuilder) DelQuery(key ...string) *RequestBuilder {
 
 // QueryValue appends a disclosure-tagged query occurrence.
 func (b *RequestBuilder) QueryValue(key string, value Value) *RequestBuilder {
-	b.metadata.addQuery(key, value)
+	b.metadata.addQuery(key, value, false)
 	return b
 }
 

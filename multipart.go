@@ -9,20 +9,26 @@ import (
 	"mime"
 	mimeMultipart "mime/multipart"
 	"net/textproto"
-	"net/url"
 	"strings"
 	"sync"
 )
 
 var errMultipartBodyStopped = errors.New("multipart body stopped")
 
+var multipartFieldNameEscaper = strings.NewReplacer("\\", "\\\\", "\"", "\\\"")
+
 // Multipart builds a multipart/form-data request body.
 type Multipart struct {
-	fields         url.Values
+	fields         map[string][]multipartField
 	parts          []FilePart
 	boundary       string
 	canReplay      bool
 	replayMaxBytes int64
+}
+
+type multipartField struct {
+	value       string
+	contentType string
 }
 
 // FilePart describes one multipart file part.
@@ -35,18 +41,44 @@ type FilePart struct {
 
 // NewMultipart creates an empty multipart builder.
 func NewMultipart() *Multipart {
-	return &Multipart{
-		fields: url.Values{},
-	}
+	return &Multipart{}
 }
 
 // Field adds a form field.
 func (m *Multipart) Field(name, value string) *Multipart {
+	return m.FieldWithContentType(name, value, "")
+}
+
+// FieldWithContentType adds a form field with an explicit part media type.
+// An empty content type is equivalent to Field.
+func (m *Multipart) FieldWithContentType(name, value, contentType string) *Multipart {
 	if m.fields == nil {
-		m.fields = url.Values{}
+		m.fields = make(map[string][]multipartField)
 	}
-	m.fields.Add(name, value)
+	m.fields[name] = append(m.fields[name], multipartField{value: value, contentType: contentType})
 	return m
+}
+
+func (m *Multipart) validateFieldHeaders() error {
+	for name, fields := range m.fields {
+		for _, field := range fields {
+			if field.contentType == "" {
+				continue
+			}
+			if strings.ContainsFunc(name, invalidPartHeaderChar) {
+				return fmt.Errorf("%w: multipart field name", ErrInvalidConfigValue)
+			}
+			mediaType, _, err := mime.ParseMediaType(field.contentType)
+			if err != nil || !strings.Contains(mediaType, "/") || strings.ContainsFunc(field.contentType, invalidPartHeaderChar) {
+				return fmt.Errorf("%w: multipart field content type", ErrInvalidConfigValue)
+			}
+		}
+	}
+	return nil
+}
+
+func invalidPartHeaderChar(char rune) bool {
+	return char < ' ' && char != '\t' || char == '\x7f'
 }
 
 // File adds a file part.
@@ -126,6 +158,9 @@ func validMultipartBoundary(boundary string) bool {
 }
 
 func (m *Multipart) reader() (io.Reader, string, *multipartSourceLifecycle, error) {
+	if err := m.validateFieldHeaders(); err != nil {
+		return nil, "", nil, err
+	}
 	if m.canReplay {
 		reader, contentType, err := m.bufferedReader()
 		return reader, contentType, nil, err
@@ -186,9 +221,9 @@ func (m *Multipart) setBoundary(writer *mimeMultipart.Writer) error {
 }
 
 func (m *Multipart) writeTo(writer *mimeMultipart.Writer, lifecycle *multipartSourceLifecycle) error {
-	for key, values := range m.fields {
-		for _, value := range values {
-			if err := writer.WriteField(key, value); err != nil {
+	for name, fields := range m.fields {
+		for _, field := range fields {
+			if err := writeMultipartField(writer, name, field); err != nil {
 				return fmt.Errorf("writing form field failed: %w", err)
 			}
 		}
@@ -201,6 +236,20 @@ func (m *Multipart) writeTo(writer *mimeMultipart.Writer, lifecycle *multipartSo
 	}
 
 	return nil
+}
+
+func writeMultipartField(writer *mimeMultipart.Writer, name string, field multipartField) error {
+	header := textproto.MIMEHeader{}
+	header.Set("Content-Disposition", "form-data; name=\""+multipartFieldNameEscaper.Replace(name)+"\"")
+	if field.contentType != "" {
+		header.Set("Content-Type", field.contentType)
+	}
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(part, field.value)
+	return err
 }
 
 func writeFilePart(writer *mimeMultipart.Writer, part FilePart, lifecycle *multipartSourceLifecycle) error {

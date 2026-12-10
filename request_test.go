@@ -1076,6 +1076,115 @@ func TestSendPreservesRepeatedQueryValues(t *testing.T) {
 	assert.Equal(t, []string{"existing", "builder", "queries"}, got["tag"])
 }
 
+func TestQueryEncodedRequest(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	queries := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		index := calls.Add(1)
+		if index <= int32(cap(queries)) {
+			queries <- r.URL.RawQuery
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	client := newTestClient(t, WithBaseURL(server.URL+"/api?tag=base-one&tag=base-two"))
+
+	t.Run("wire and disclosure", func(t *testing.T) {
+		builder := client.Get("/search?tag=path").
+			QueryEncoded("a&=b", "").
+			Query("tag", "before,delimiter").
+			QueryEncoded("tag", "a%2Cb,c%26d%3De,%2525").
+			QueryValue("tag", Public("middle")).
+			QueryEncoded("tag", "a%7Cb|c%20d+e")
+
+		preview, err := builder.Preview(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, preview.URL().RawQuery)
+		entries := preview.Query()
+		assert.Equal(t, []string{"a&=b", "tag"}, previewQueryKeys(entries))
+		require.Len(t, entries, 2)
+		assert.Equal(t, []PreviewValue{{state: PreviewValueOmitted}}, entries[0].Values())
+		assert.Equal(t, []PreviewValue{
+			{state: PreviewValueOmitted}, {state: PreviewValueOmitted}, {state: PreviewValueOmitted},
+			{state: PreviewValueOmitted}, {state: PreviewValueOmitted},
+			{state: PreviewValueOmitted}, {state: PreviewValueOmitted},
+		}, entries[1].Values())
+
+		prepared, err := builder.Prepare(t.Context(), PrepareOptions{})
+		require.NoError(t, err)
+		preparedQuery := prepared.Query()
+		require.Len(t, preparedQuery, 2)
+		assert.Equal(t, "a&=b", preparedQuery[0].Name())
+		assert.Equal(t, "tag", preparedQuery[1].Name())
+		values := preparedQuery[1].Values()
+		require.Len(t, values, 7)
+		for i, value := range values {
+			if i == 5 {
+				assert.Equal(t, PreparedValuePresent, value.State())
+				assert.Equal(t, "middle", value.Value())
+				continue
+			}
+			assert.Equal(t, PreparedValueRedacted, value.State())
+			assert.Empty(t, value.Value())
+		}
+
+		assert.Zero(t, calls.Load())
+		const want = "a%26%3Db=&tag=base-one&tag=base-two&tag=path&tag=before%2Cdelimiter&tag=a%2Cb,c%26d%3De,%2525&tag=middle&tag=a%7Cb|c%20d+e"
+		_, err = builder.Send(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, want, <-queries)
+		stream, err := builder.SendStream(t.Context())
+		require.NoError(t, err)
+		require.NoError(t, stream.Close())
+		assert.Equal(t, want, <-queries)
+	})
+
+	t.Run("delete and replace", func(t *testing.T) {
+		_, err := client.Get(server.URL+"/search?token=from-url").
+			QueryEncoded("token", "stale%").
+			Query("token", "old").
+			DelQuery("token").
+			QueryEncoded("token", "replacement%2Cvalue,tail").
+			Send(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, "token=from-url&token=replacement%2Cvalue,tail", <-queries)
+	})
+
+	t.Run("invalid boundaries", func(t *testing.T) {
+		before := calls.Load()
+		for _, invalid := range []struct{ name, value string }{
+			{"percent short", "secret-marker%"},
+			{"percent non-hex", "secret-marker%2Z"},
+			{"parameter separator", "secret-marker&x"},
+			{"pair separator", "secret-marker=x"},
+			{"legacy separator", "secret-marker;x"},
+			{"fragment", "secret-marker#x"},
+			{"space", "secret-marker x"},
+			{"line break", "secret-marker\r\nx"},
+			{"DEL", "secret-marker\x7fx"},
+		} {
+			t.Run(invalid.name, func(t *testing.T) {
+				builder := client.Get("/search").QueryEncoded("secret-marker-name", invalid.value)
+				preview, previewErr := builder.Preview(t.Context())
+				prepared, prepareErr := builder.Prepare(t.Context(), PrepareOptions{})
+				response, sendErr := builder.Send(t.Context())
+				stream, streamErr := builder.SendStream(t.Context())
+				assert.Nil(t, preview)
+				assert.Nil(t, prepared)
+				assert.Nil(t, response)
+				assert.Nil(t, stream)
+				for _, err := range []error{previewErr, prepareErr, sendErr, streamErr} {
+					if assert.ErrorIs(t, err, ErrRequestCreationFailed) {
+						assert.NotContains(t, err.Error(), "secret-marker")
+					}
+				}
+			})
+		}
+		assert.Equal(t, before, calls.Load())
+	})
+}
+
 func TestRequestPreviewResolvesMethodAndOmitsUnsafeTargetParts(t *testing.T) {
 	client := newTestClient(t, WithBaseURL("https://user:password@example.com/api?base=one"))
 

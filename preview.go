@@ -613,6 +613,9 @@ func previewMultipart(ctx context.Context, multipart *Multipart) (*PreviewMultip
 		manifest.boundary = PreviewValue{state: PreviewValuePresent, value: multipart.boundary}
 	}
 
+	if err := multipart.validateFieldHeaders(); err != nil {
+		return nil, err
+	}
 	keys := slices.Sorted(maps.Keys(multipart.fields))
 	manifest.fields = make([]PreviewMultipartField, 0, len(keys))
 	for i, key := range keys {

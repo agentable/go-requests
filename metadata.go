@@ -9,8 +9,9 @@ import (
 // requestOccurrence is the common tagged representation for named metadata.
 // The name is structural; the value carries its disclosure decision.
 type requestOccurrence struct {
-	name  string
-	value Value
+	name         string
+	value        Value
+	queryEncoded bool
 }
 
 type requestCookieOccurrence struct {
@@ -82,8 +83,8 @@ func (t requestTarget) resolvedPath() string {
 	return path
 }
 
-func (m *requestMetadata) addQuery(name string, value Value) {
-	m.queries = append(m.queries, requestOccurrence{name: name, value: value})
+func (m *requestMetadata) addQuery(name string, value Value, encoded bool) {
+	m.queries = append(m.queries, requestOccurrence{name: name, value: value, queryEncoded: encoded})
 }
 
 func (m *requestMetadata) deleteQueries(names ...string) {
@@ -101,14 +102,6 @@ func (m *requestMetadata) deleteQueries(names ...string) {
 		}
 	}
 	m.queries = kept
-}
-
-func (m *requestMetadata) queryValues() url.Values {
-	values := make(url.Values, len(m.queries))
-	for _, occurrence := range m.queries {
-		values[occurrence.name] = append(values[occurrence.name], occurrence.value.rawValue())
-	}
-	return values
 }
 
 func (m *requestMetadata) setHeader(name string, value Value) {

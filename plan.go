@@ -83,7 +83,7 @@ func (b *RequestBuilder) compilePlanFrom(snap clientSnapshot) (*requestPlan, err
 	targetSnapshot := snapshotRequestTarget(b)
 	requestPath := targetSnapshot.resolvedPath()
 
-	parsedURL, err := resolveRequestURL(snap.baseURL, requestPath, builderMetadata.queryValues())
+	parsedURL, query, err := resolveRequestURL(snap.baseURL, requestPath, builderMetadata.queries)
 	if err != nil {
 		return nil, newRequestPlanCreationError(err)
 	}
@@ -93,11 +93,6 @@ func (b *RequestBuilder) compilePlanFrom(snap clientSnapshot) (*requestPlan, err
 	}
 
 	clientMetadata := snap.metadata.clone()
-	query, err := compileQueryOccurrences(snap.baseURL, requestPath, builderMetadata.queries)
-	if err != nil {
-		return nil, newRequestPlanCreationError(err)
-	}
-
 	headers := mergePlanHeaderOccurrences(clientMetadata.headers, builderMetadata.headers)
 	for i := range headers {
 		if isCredentialHeader(headers[i].name) {
@@ -327,53 +322,21 @@ func effectiveAuth(client, request AuthMethod) AuthMethod {
 	return client
 }
 
-func compileQueryOccurrences(baseURL, requestPath string, builder []requestOccurrence) ([]requestOccurrence, error) {
-	requestURL, err := url.Parse(requestPath)
-	if err != nil {
-		return nil, err
-	}
-	requestQuery, err := url.ParseQuery(requestURL.RawQuery)
-	if err != nil {
-		if !requestURL.IsAbs() || len(builder) != 0 {
-			return nil, err
-		}
-		requestQuery = nil // The raw absolute URL needs no structured query projection.
-	}
-
-	baseQuery := url.Values(nil)
-	if !requestURL.IsAbs() && baseURL != "" {
-		base, err := url.Parse(baseURL)
-		if err != nil {
-			return nil, err
-		}
-		baseQuery = base.Query()
-	}
-	occurrences := make([]requestOccurrence, 0, len(baseQuery)+len(requestQuery)+len(builder))
-	if requestURL.IsAbs() || baseURL == "" {
-		appendPrivateQueryValues(&occurrences, requestQuery)
-	} else {
-		appendPrivateQueryValues(&occurrences, baseQuery)
-		appendPrivateQueryValues(&occurrences, requestQuery)
-	}
-	occurrences = append(occurrences, cloneRequestOccurrences(builder)...)
-	// resolveRequestURL ultimately serializes the combined values through
-	// url.Values.Encode, which sorts query keys globally. Keep the source-layer
-	// append order stable within each key so disclosure tags still line up with
-	// base -> request-path -> builder precedence and repeated values.
+func compileQueryOccurrences(base, path url.Values, builder []requestOccurrence) []requestOccurrence {
+	occurrences := make([]requestOccurrence, 0, len(base)+len(path)+len(builder))
+	appendPrivateQueryValues(&occurrences, base)
+	appendPrivateQueryValues(&occurrences, path)
+	occurrences = append(occurrences, builder...)
+	// Sort keys as url.Values.Encode does and preserve the order of same-name
+	// values across base, path, and builder sources.
 	slices.SortStableFunc(occurrences, func(left, right requestOccurrence) int {
 		return strings.Compare(left.name, right.name)
 	})
-	return occurrences, nil
+	return occurrences
 }
 
 func appendPrivateQueryValues(dst *[]requestOccurrence, values url.Values) {
-	keys := make([]string, 0, len(values))
-	for name := range values {
-		keys = append(keys, name)
-	}
-	slices.Sort(keys)
-	for _, name := range keys {
-		entries := values[name]
+	for name, entries := range values {
 		for _, value := range entries {
 			*dst = append(*dst, requestOccurrence{name: name, value: privateValue(value)})
 		}

@@ -1,7 +1,9 @@
 package requests
 
 import (
+	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,6 +50,308 @@ func TestMultipartBuilder(t *testing.T) {
 	resp, err := client.Post("/").Multipart(body).Send(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode())
+}
+
+func TestMultipartFieldWithContentType(t *testing.T) {
+	type wirePart struct {
+		name, filename, contentType, body string
+		hasFilename                       bool
+	}
+	const fieldName = `元"数据`
+	const fieldDisposition = `form-data; name="元\"数据"`
+	const mediaType = "application/json; charset=utf-8"
+	const jsonValue = `{"reviewed":true}`
+	const fileBody = "hello"
+	want := []wirePart{
+		{name: fieldName, contentType: mediaType, body: jsonValue},
+		{name: fieldName, body: "plain"},
+		{name: fieldName, contentType: "text/plain"},
+		{name: fieldName, body: "default media"},
+		{name: "upload", filename: "hello.txt", contentType: "text/plain", body: fileBody, hasFilename: true},
+	}
+	tests := []struct {
+		name       string
+		replayable bool
+		wantSends  int32
+	}{
+		{name: "streaming", wantSends: 1},
+		{name: "replayable", replayable: true, wantSends: 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var sends atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sends.Add(1)
+				reader, err := r.MultipartReader()
+				if !assert.NoError(t, err) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				var got []wirePart
+				for {
+					part, err := reader.NextRawPart()
+					if errors.Is(err, io.EOF) {
+						break
+					}
+					if !assert.NoError(t, err) {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					contentDisposition := part.Header.Get("Content-Disposition")
+					disposition, params, err := mime.ParseMediaType(contentDisposition)
+					if !assert.NoError(t, err) {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					assert.Equal(t, "form-data", disposition)
+					body, err := io.ReadAll(part)
+					if !assert.NoError(t, err) {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					filename, hasFilename := params["filename"]
+					if !hasFilename {
+						assert.Equal(t, fieldDisposition, contentDisposition)
+					}
+					got = append(got, wirePart{
+						name: params["name"], filename: filename, hasFilename: hasFilename,
+						contentType: part.Header.Get("Content-Type"), body: string(body),
+					})
+				}
+				assert.Equal(t, want, got)
+				if test.replayable && r.URL.Path == "/start" {
+					http.Redirect(w, r, "/final", http.StatusTemporaryRedirect)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(server.Close)
+
+			source := newTrackingReadCloser(fileBody)
+			multipart := NewMultipart().
+				FieldWithContentType(fieldName, jsonValue, mediaType).
+				Field(fieldName, "plain").
+				FieldWithContentType(fieldName, "", "text/plain").
+				FieldWithContentType(fieldName, "default media", "").
+				Part(FilePart{Field: "upload", Filename: "hello.txt", ContentType: "text/plain", Body: source})
+			if test.replayable {
+				multipart.Replayable(4096)
+			}
+			request := newTestClient(t, WithBaseURL(server.URL)).Post("/start").Multipart(multipart)
+			preview, err := request.Preview(t.Context())
+			require.NoError(t, err)
+			previewFields := preview.Body().Multipart().Fields()
+			require.Len(t, previewFields, 1)
+			assert.Equal(t, fieldName, previewFields[0].Name())
+			require.Len(t, previewFields[0].Values(), 4)
+			for _, value := range previewFields[0].Values() {
+				assert.Equal(t, PreviewValueOmitted, value.State())
+			}
+			require.Len(t, preview.Body().Multipart().Files(), 1)
+
+			prepared, err := request.Prepare(t.Context(), PrepareOptions{})
+			require.NoError(t, err)
+			preparedFields := prepared.Body().Multipart().Fields()
+			require.Len(t, preparedFields, 1)
+			assert.Equal(t, fieldName, preparedFields[0].Name())
+			require.Len(t, preparedFields[0].Values(), 4)
+			for _, value := range preparedFields[0].Values() {
+				assert.Equal(t, PreparedValueRedacted, value.State())
+			}
+			require.Len(t, prepared.Body().Multipart().Files(), 1)
+			assert.Zero(t, sends.Load())
+			assert.Zero(t, source.readBytes.Load())
+			assert.False(t, source.closed.Load())
+
+			resp, err := request.Send(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode())
+			assert.Equal(t, test.wantSends, sends.Load())
+			assert.Equal(t, int64(len(fileBody)), source.readBytes.Load())
+			assert.False(t, source.closed.Load())
+		})
+	}
+
+	for _, test := range []struct {
+		name        string
+		fieldName   string
+		contentType string
+	}{
+		{name: "invalid media type with line breaks", contentType: "application/json\r\n"},
+		{name: "invalid media type without subtype", contentType: "json"},
+		{name: "invalid media type with NUL", contentType: "application/json; example=\"a\x00b\""},
+		{name: "invalid media type with DEL", contentType: "application/json; example=\"a\x7fb\""},
+		{name: "invalid field name with control character", fieldName: "meta\x00data", contentType: mediaType},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var sends atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sends.Add(1)
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(server.Close)
+
+			source := newTrackingReadCloser(fileBody)
+			name := test.fieldName
+			if name == "" {
+				name = "metadata"
+			}
+			form := NewMultipart().
+				FieldWithContentType(name, jsonValue, test.contentType).
+				File("upload", "hello.txt", source)
+			request := newTestClient(t, WithBaseURL(server.URL)).Post("/").Multipart(form)
+			_, err := request.Preview(t.Context())
+			assert.ErrorIs(t, err, ErrInvalidConfigValue)
+			_, err = request.Prepare(t.Context(), PrepareOptions{})
+			assert.ErrorIs(t, err, ErrInvalidConfigValue)
+			_, err = request.Send(t.Context())
+			assert.ErrorIs(t, err, ErrInvalidConfigValue)
+			assert.Zero(t, sends.Load())
+			assert.Zero(t, source.readBytes.Load())
+			assert.False(t, source.closed.Load())
+		})
+	}
+}
+
+func TestQueryEncodedMultipartRequest(t *testing.T) {
+	const rawQuery = "tag=visible&tag=a%2Cb,c"
+	const fieldBody = `{"name":"sample"}`
+	const fileBody = "borrowed file"
+	var sends atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sends.Add(1)
+		assert.Equal(t, rawQuery, r.URL.RawQuery)
+		assert.Equal(t, http.MethodPost, r.Method)
+		reader, err := r.MultipartReader()
+		if !assert.NoError(t, err) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		for _, want := range []struct {
+			name, mediaType, filename, value string
+		}{
+			{name: "metadata", mediaType: "application/json", value: fieldBody},
+			{name: "upload", mediaType: "text/plain", filename: "payload.txt", value: fileBody},
+		} {
+			part, err := reader.NextRawPart()
+			if !assert.NoError(t, err) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			disposition, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+			assert.NoError(t, err)
+			assert.Equal(t, "form-data", disposition)
+			assert.Equal(t, want.name, params["name"])
+			filename, hasFilename := params["filename"]
+			assert.Equal(t, want.filename != "", hasFilename)
+			assert.Equal(t, want.filename, filename)
+			assert.Equal(t, want.mediaType, part.Header.Get("Content-Type"))
+			data, err := io.ReadAll(part)
+			assert.NoError(t, err)
+			assert.Equal(t, want.value, string(data))
+		}
+		_, err = reader.NextRawPart()
+		assert.ErrorIs(t, err, io.EOF)
+		if r.URL.Path == "/replay" {
+			http.Redirect(w, r, "/finish?"+rawQuery, http.StatusTemporaryRedirect)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	client := newTestClient(t, WithBaseURL(server.URL))
+	newRequest := func(path, encodedValue, mediaType string, replayable bool) (*RequestBuilder, *trackingReadCloser) {
+		source := newTrackingReadCloser(fileBody)
+		body := NewMultipart().FieldWithContentType("metadata", fieldBody, mediaType).
+			Part(FilePart{Field: "upload", Filename: "payload.txt", ContentType: "text/plain", Body: source})
+		if replayable {
+			body.Replayable(4096)
+		}
+		return client.Post(path).QueryValue("tag", Public("visible")).QueryEncoded("tag", encodedValue).Multipart(body), source
+	}
+
+	for _, test := range []struct {
+		name, path string
+		replayable bool
+		wantSends  int32
+	}{
+		{name: "streaming", path: "/stream", wantSends: 1},
+		{name: "replayable", path: "/replay", replayable: true, wantSends: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request, source := newRequest(test.path, "a%2Cb,c", "application/json", test.replayable)
+			before := sends.Load()
+			preview, err := request.Preview(t.Context())
+			require.NoError(t, err)
+			assert.Empty(t, preview.URL().RawQuery)
+			previewQuery := preview.Query()
+			require.Len(t, previewQuery, 1)
+			assert.Equal(t, "tag", previewQuery[0].Key())
+			require.Len(t, previewQuery[0].Values(), 2)
+			for _, value := range previewQuery[0].Values() {
+				assert.Equal(t, PreviewValueOmitted, value.State())
+			}
+			previewFields := preview.Body().Multipart().Fields()
+			require.Len(t, previewFields, 1)
+			assert.Equal(t, "metadata", previewFields[0].Name())
+			require.Len(t, previewFields[0].Values(), 1)
+			assert.Equal(t, PreviewValueOmitted, previewFields[0].Values()[0].State())
+
+			prepared, err := request.Prepare(t.Context(), PrepareOptions{})
+			require.NoError(t, err)
+			preparedQuery := prepared.Query()
+			require.Len(t, preparedQuery, 1)
+			entries := preparedQuery[0].Values()
+			require.Len(t, entries, 2)
+			assert.Equal(t, "visible", entries[0].Value())
+			assert.Equal(t, PreparedValueRedacted, entries[1].State())
+			preparedFields := prepared.Body().Multipart().Fields()
+			require.Len(t, preparedFields, 1)
+			require.Len(t, preparedFields[0].Values(), 1)
+			assert.Equal(t, PreparedValueRedacted, preparedFields[0].Values()[0].State())
+			assert.Equal(t, before, sends.Load())
+			assert.Zero(t, source.readBytes.Load())
+			assert.False(t, source.closed.Load())
+
+			if test.replayable {
+				response, err := request.Send(t.Context())
+				require.NoError(t, err)
+				assert.Equal(t, http.StatusNoContent, response.StatusCode())
+			} else {
+				response, err := request.SendStream(t.Context())
+				require.NoError(t, err)
+				require.NoError(t, response.Close())
+			}
+			assert.Equal(t, before+test.wantSends, sends.Load())
+			assert.Equal(t, int64(len(fileBody)), source.readBytes.Load())
+			assert.False(t, source.closed.Load())
+		})
+	}
+
+	for _, test := range []struct {
+		name, encodedValue, mediaType string
+		wantError                     error
+	}{
+		{name: "invalid query", encodedValue: "a%", mediaType: "application/json", wantError: ErrRequestCreationFailed},
+		{name: "invalid media", encodedValue: "a%2Cb,c", mediaType: "json", wantError: ErrInvalidConfigValue},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before := sends.Load()
+			request, source := newRequest("/invalid", test.encodedValue, test.mediaType, true)
+			_, previewErr := request.Preview(t.Context())
+			assert.ErrorIs(t, previewErr, test.wantError)
+			_, prepareErr := request.Prepare(t.Context(), PrepareOptions{})
+			assert.ErrorIs(t, prepareErr, test.wantError)
+			_, sendErr := request.Send(t.Context())
+			assert.ErrorIs(t, sendErr, test.wantError)
+			_, streamErr := request.SendStream(t.Context())
+			assert.ErrorIs(t, streamErr, test.wantError)
+			assert.Equal(t, before, sends.Load())
+			assert.Zero(t, source.readBytes.Load())
+			assert.False(t, source.closed.Load())
+		})
+	}
 }
 
 func TestRequestPreviewMultipartManifestIsDetachedAndNonConsuming(t *testing.T) {

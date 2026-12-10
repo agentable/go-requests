@@ -162,12 +162,9 @@ func TestTaggedMetadataPathValueDoesNotChangeResolverSemantics(t *testing.T) {
 		PathParam("id", "a/b").
 		Query("builder", "three")
 
-	resolved, err := resolveRequestURL(
-		"https://example.com/api?base=one",
-		builder.target.resolvedPath(),
-		builder.metadata.queryValues(),
-	)
+	plan, err := builder.compilePlan()
 	require.NoError(t, err)
+	resolved := plan.targetURL
 	assert.Equal(t, "/api/items/a%2Fb", resolved.EscapedPath())
 	assert.Equal(t, url.Values{
 		"base":    {"one"},

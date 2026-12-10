@@ -36,6 +36,14 @@ absolute target preserves its raw query, including semicolons or percent escapes
 that fail form parsing. Malformed request query syntax when merging is required
 returns `ErrRequestCreationFailed` before body materialization.
 
+`QueryEncoded(name, value)` appends a private occurrence with an already
+encoded value. The builder encodes the logical name and preserves the supplied
+value bytes, including literal separators such as `,` and `|`. An empty value
+writes `name=`. `DelQuery` removes both ordinary and encoded builder
+occurrences by logical name. The shared request plan rejects malformed percent
+escapes, raw `&`, `=`, `;`, `#`, and bytes outside visible ASCII with
+`ErrRequestCreationFailed`, without disclosing query data.
+
 ## Request metadata
 
 `Header` and `Headers` set request-local header values. `AddHeader` appends within
@@ -125,6 +133,17 @@ or strings, supports explicit boundaries, and streams by default.
 `Replayable(maxBytes)` buffers parts during synchronous delivery
 materialization. The transport closes the outer request body per attempt or
 redirect hop. [Replay and cleanup](41-delivery.md#request-body-replay)
+
+`Multipart.FieldWithContentType(name, value, contentType)` adds an ordinary
+field with explicit part media. It writes the value unchanged and uses the same
+`Content-Disposition` as `Field`, with a quoted `name` and no `filename`.
+An empty media type behaves like `Field`. A nonempty media type requires a type
+and subtype with valid optional MIME parameters. ASCII control characters other
+than horizontal tab are invalid in typed field names and media types. Invalid
+field headers yield `ErrInvalidConfigValue` before dispatch or file reads. `Field`
+and `FieldWithContentType` preserve the append order of values for the same
+name. Inspection counts both as ordinary fields and applies the existing
+disclosure rules.
 
 ## Disclosure capability
 
