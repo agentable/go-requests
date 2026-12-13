@@ -1,7 +1,7 @@
 # go-requests agent guide
 
 `github.com/agentable/go-requests` is a fluent HTTP client over `net/http`.
-Use Go 1.27.4 exactly across the root, `browser`, `fingerprint`, and `http3`
+Use Go 1.27.5 exactly across the root, `browser`, `fingerprint`, and `http3`
 modules. [Consumer examples](README.md)
 
 ## Commands
