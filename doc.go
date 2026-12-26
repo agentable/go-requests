@@ -7,14 +7,15 @@
 //
 //   - Client owns reusable configuration: base URL, default headers and cookies,
 //     auth, retry policy, codecs, logger, and transport settings.
-//   - RequestBuilder owns one outbound request: method, path, request-local
-//     metadata, body, timeout, retries, buffered response limit, and middleware.
+//   - RequestBuilder fixes the method and path template at creation. Configure
+//     parameters, metadata, body and delivery policy on the builder.
 //   - RequestPreview is a detached, policy-filtered projection returned before
 //     delivery; it is not a prepared or sendable request.
 //   - RequestPreparation is a detached, retained-byte-limited projection for
 //     selected inspection before delivery; it is sanitized and not sendable.
 //   - Response exposes the buffered result of one Send call.
-//   - StreamResponse exposes the unbuffered result of one SendStream call.
+//   - StreamResponse implements io.ReadCloser. Read it directly and close it
+//     even after EOF to complete upload cleanup.
 //
 // Client defaults are formed during New or Clone. State that is reused across
 // requests belongs on Client; state for one request belongs on RequestBuilder.
@@ -51,6 +52,10 @@
 // Use [New] with functional options. Construction validates option input and
 // returns an error instead of building a partially configured client.
 //
+// Choose [Client.RequestValue] and [Public] to approve a path template for
+// inspection. Each substituted path parameter needs separate approval.
+// Sending after a parameter change leaves the earlier review unchanged.
+//
 // # Body lifecycle
 //
 // Request body setters fall into two groups:
@@ -80,8 +85,9 @@
 //
 // # Errors
 //
-// Runtime failures are returned as errors; the package does not panic and does
-// not expose Must-style APIs. Use [errors.Is] with the sentinels declared in
+// A failed send returns a nil response. After setup, [DeliveryError] reports
+// status, attempts and elapsed time through cleanup. An HTTP status alone
+// does not indicate delivery failure. Use [errors.Is] with the sentinels in
 // errors.go to detect specific causes, and the helpers [IsTimeout],
 // [IsCanceled], and [IsConnectionError] to classify transport-level failures.
 // A request can bound buffered allocation with

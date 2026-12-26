@@ -1,96 +1,52 @@
 # Owning a response stream
 
-Streaming is an explicit dispatch mode. `RequestBuilder.SendStream(ctx)` returns a `StreamResponse` with an open response body owned by the caller.
+`RequestBuilder.SendStream(ctx)` returns a caller-owned `*StreamResponse` on
+success. It implements `io.ReadCloser`. On failure the library completes
+cleanup and returns a nil stream. [Delivery outcomes](41-delivery.md#delivery-outcomes)
 
-`RequestBuilder.Send(ctx)` is buffered and never starts a background stream reader.
+## Reading
 
-## Stream Result
+Read the stream directly with `Read`, `io.Copy`, or a decoder. A successful
+send transfers the stream without pre-reading it or applying the buffered
+response limit. Read errors after handoff do not trigger retries. Keep any
+read error and check `Close` separately, even after EOF.
 
-`StreamResponse` exposes:
+`Lines() iter.Seq2[[]byte, error]` scans the same stream with `bufio.Scanner`.
+It yields caller-owned line bytes and any terminal scanner error. The scanner
+has a 512 KiB limit and can read ahead, so callers should choose one reading
+method for the stream.
 
-- `Raw() *http.Response`
-- `StatusCode`, `Status`, `Header`, and `URL`
-- `Elapsed` and `Attempts`
-- `Body() io.ReadCloser`
-- `Lines() iter.Seq2[[]byte, error]`
-- `Close() error`
+An HTTP/2 `304 Not Modified` with positive representation length reads as an
+empty stream. The length and headers remain available. Closing the stream
+releases the original transport body.
 
-The caller MUST close `StreamResponse`. Closing the stream response closes the
-response body and releases any request context derived from builder timeout.
-The derived request context is released before the body is closed, so a body
-whose cleanup waits for request cancellation can finish. Repeated or concurrent
-calls wait for the same cleanup and return the same final error.
+## Closing
 
-An HTTP/2 `304 Not Modified` with positive representation length ends at the
-headers. `Body()` and `Raw().Body` expose the same empty reader. `Lines()` yields
-no lines. The response metadata is preserved and the caller still closes
-`StreamResponse` to release the original transport body.
+`Raw().Body` is the stream itself. Calling `Close` through either reference
+runs cleanup once. Repeated and concurrent calls wait for completion and
+return the same result. Replacing the raw response's `Body` does not redirect
+the stream's reads or release its original close obligation.
 
-For a successful `SendStream` using default streaming multipart, the response
-may be returned while the upload producer is still reading borrowed
-`FilePart.Body` values. `Close()` stops the library-owned request pipe, releases
-the request context, closes the response body, and waits until the producer can
-no longer access those parts. It does not close the borrowed parts. Reading the
-response body to EOF or closing `Body()` alone does not finish this cleanup.
-Errors from the producer are joined with a response-body close error and
-returned by `Close()`.
+1. Stop any default streaming multipart upload pipe.
+2. Cancel the request-local timeout context, if present, so cleanup that
+   waits for cancellation can proceed.
+3. Close the original raw request body and the transport response body.
+4. Wait for the multipart producer and any active raw source reads to exit.
+   Return the joined response close and multipart producer errors.
 
-For `Reader` and `SizedReader`, `Close()` also closes the original request
-body and waits for its active source reads. Further reads on that body cannot
-reach the source. The request cleanup closes sources that implement
-`io.ReadCloser` once and leaves a plain `io.Reader` in the caller's care.
+A server can send a 413 while an upload is still reading a file. Keep each
+borrowed `FilePart.Body` open until `Close` returns. The library leaves these
+parts and plain readers in the caller's care. A raw `Reader` or `SizedReader`
+source implementing `io.ReadCloser` closes once. A blocked source read can
+delay cleanup beyond the request deadline.
 
-An arbitrary source `Read` can remain blocked after request cancellation. If it
-does, `Close()` can wait beyond the request deadline until the read returns.
+## Metadata
 
-`Elapsed()` returns the duration from request dispatch through stream response
-setup; it does not include a later `Close()` wait. `Attempts()` returns transport
-attempts for the stream response, including the first request.
+`StatusCode` and `Status` describe the received response. `Header` and `URL`
+return snapshots. A missing request URL yields nil. `Raw` exposes the
+underlying `*http.Response` for deliberate mutation.
 
-When delivery returns both an HTTP response and an error, `SendStream` returns
-both a non-nil `StreamResponse` and that error. Its status, headers, URL, elapsed
-time, and attempt count remain available as evidence of the received response;
-the body is already closed and must not be read. Any derived context is canceled
-before body cleanup, and request source reads have ended before the method returns.
-A subsequent `Close` is idempotent. A rejected redirect preserves the response
-metadata without closing the body a second time after `net/http` has closed it.
-Transport errors without a response still return nil after request-body cleanup.
-
-`Header()` and `URL()` return snapshots. `URL()` returns nil when the response
-has no request URL. Callers can use `Raw()` to mutate the underlying response.
-
-## Line Iteration
-
-`Lines()` is line-oriented.
-
-- It scans `StreamResponse.Body()` with `bufio.Scanner`.
-- Each yielded value is one scanner token, which in practice is one line.
-- Yielded byte slices are owned by the caller and remain stable after the next scan.
-- The maximum line token size is 512 KiB.
-- Scanner errors are yielded as the second iterator value.
-
-Callers that need a protocol other than line-oriented scanning SHOULD read directly from `Body()`.
-
-> **Why**: Line-oriented iteration fits SSE, JSONL, and newline-delimited protocols while keeping the helper small. Returning errors through the iterator keeps the lifecycle caller-owned instead of hiding it in callbacks.
->
-> **Rejected**: Arbitrary chunk callbacks with transport-dependent chunk boundaries.
-
-## Buffered Helper Boundary
-
-`StreamResponse` is not the buffered `Response` API described in
-`SPECS/22-response-api-specs.md`. It does not expose `Bytes`, `String`,
-`Decode*`, `Save`, or buffered `Lines`. It is the only response type with a
-caller-owned `Close` lifecycle.
-
-## Forbidden
-
-- Do not use `Send(ctx)` when the caller intends to read a live response body.
-- Do not assume `Lines()` receives arbitrary transport chunks.
-- Do not forget to close `StreamResponse`.
-
-## Contract Invariants
-
-- Streaming is selected with `SendStream(ctx)`.
-- Stream body ownership belongs to the caller.
-- The line-oriented scanner model and size limit are explicit.
-- Scanner errors are observable by callers.
+`Elapsed` measures delivery through stream setup and excludes the caller's
+later reads and cleanup. `Attempts` counts calls to `http.Client.Do` and can
+be zero when middleware supplies the response. Use [buffered delivery](22-response-api-specs.md)
+when repeated reads, decoding helpers or saving are needed.

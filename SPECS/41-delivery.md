@@ -2,25 +2,40 @@
 
 Retry behavior is part of request delivery. This spec defines `RetryPolicy`, attempt counts, retry conditions, backoff strategies, `Retry-After` handling, cancellation behavior, and request body replay.
 
-## Delivery Boundary
+## Delivery outcomes
 
-`Send` and `SendStream` are the only operations covered by this delivery
-specification. They consume a request plan through
-`compile -> delivery materialize -> delivery`, then apply the existing
-middleware, retry, redirect, proxy, cookie-jar, logger, transport, and
-response ownership rules below. `Preview` and `Prepare` do not enter this
-phase, do not run retry or middleware, and do not increment transport attempts.
+`Send` and `SendStream` return a response only on success. An HTTP status
+such as 503 remains a successful delivery if the final response was delivered
+normally. The application decides how to handle that status.
 
-Moving request construction to a shared plan MUST NOT change the delivery
-semantics in this file. In particular, it does not impose middleware call
-counts, replace-body lease state machines, new cancellation guarantees for
-arbitrary readers, or a second retry/redirect model. Only the smallest cleanup
-needed before the first transport attempt is permitted: a library-owned body
-wrapper that has not yet been handed to `net/http` may be closed on delivery
-materialization failure. Encoder-returned readers, plain `io.Reader` sources, and
-nested multipart parts remain borrowed. During delivery, a raw source that
-implements `io.ReadCloser` participates in the standard request-body close
-contract.
+| Outcome | Returned result | Cleanup |
+| --- | --- | --- |
+| Invalid configuration, preflight or body setup | Nil response and the setup error | No transfer to the caller |
+| Failure in middleware, transport, retries, response buffering or upload completion before handoff | Nil response and `*DeliveryError` | Library completes cleanup before returning |
+| Buffered response | `*Response` and nil error | Library has read and closed the transport body |
+| Open stream | `*StreamResponse` and nil error | Caller reads and closes the stream |
+| Read or cleanup failure after stream handoff | Error from `Read`, `Lines` or `Close` | Caller checks both reading and closing, with no retry |
+
+`DeliveryError.StatusCode` is the status of the response returned by the
+delivery layer, or zero when it returned none. A rejected 301 reports 301.
+The library avoids a second close of the redirect body already closed by
+`net/http`. Cancellation during retry backoff reports zero because the
+intermediate response has already been discarded.
+
+`Attempts` counts calls to `http.Client.Do`, including the first attempt.
+Redirect hops within one call do not increment it. Middleware can stop before
+any attempt. `Elapsed` measures from request opening through completed cleanup.
+
+`Error()` uses fixed text and numeric facts. `Unwrap()` exposes safe causes.
+Use `errors.Is` for cancellation, redirect policies and I/O failures, and
+`errors.AsType` for `*ResponseBodyLimitError` and sanitized transport details.
+The error supplies no headers or URLs. Arbitrary collaborator errors remain
+matchable by identity without exposing their text. Traversal of untrusted
+error trees is bounded.
+
+`Preview` and `Prepare` skip delivery, middleware and retries. Delivery borrows
+encoder readers, plain readers and multipart parts. A raw `io.ReadCloser`
+source participates in request-body cleanup.
 
 ## Retry Policy
 
@@ -46,7 +61,8 @@ type RetryPolicy struct {
 
 Client defaults come from `WithRetry(policy)` during construction or cloning. Request-local overrides come from `RequestBuilder.Retry(policy)`. `RequestBuilder.NoRetry()` disables retries for one request.
 
-`Response.Attempts()` and `StreamResponse.Attempts()` report total transport attempts, including the initial attempt.
+`Response.Attempts()` and `StreamResponse.Attempts()` use the same count as
+`DeliveryError.Attempts`.
 
 ## Retry Conditions
 
@@ -103,10 +119,10 @@ Invalid or negative `Retry-After` values fall back to the configured strategy.
 
 The retry loop respects the request context.
 
-- If the context is canceled or reaches its deadline during backoff, delivery stops and returns `ctx.Err()`.
+- If the context is canceled or reaches its deadline during backoff, delivery stops and returns a `DeliveryError` matching `ctx.Err()`.
 - For default streaming multipart, cancellation or timeout stops the library-owned request pipe but cannot interrupt an arbitrary borrowed `FilePart.Body.Read`. `Send` and failed `SendStream` exits wait for producer cleanup, so they may return after the request deadline once the caller unblocks the source.
 - For `Reader` and `SizedReader`, `Send` and failed `SendStream` close the original request body and wait for its active source reads. Successful `SendStream` completes that cleanup at `StreamResponse.Close()`. The wait can extend beyond the request deadline if a source remains blocked.
-- Before sleeping for a retry, any successfully returned response body owned by the retry loop is drained up to an internal cap and closed.
+- Before sleeping for a retry, any successfully returned response body owned by the retry loop is drained up to 64 KiB and closed.
 - When a retry is selected for a streaming multipart request whose `GetBody` is supplied by middleware, delivery stops the original producer before draining the intermediate response. This does not make the default streaming multipart body replayable.
 - If draining or closing that retry response fails, delivery stops before another transport attempt and returns an error preserving every cleanup cause.
 - If reopening the body for the next attempt fails, delivery returns the reopening error without returning the already drained and closed intermediate response.

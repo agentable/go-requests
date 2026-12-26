@@ -47,8 +47,7 @@ func TestRequestPreparationPublicSurface(t *testing.T) {
 	client, err := requests.New(requests.WithBaseURL("https://example.test"))
 	require.NoError(t, err)
 
-	builder := client.Post("/private")
-	builder.PathValue(requests.Public("/public/items"))
+	builder := client.RequestValue(http.MethodPost, requests.Public("/public/items"))
 	builder.Query("secret", "private-query")
 	builder.QueryValue("tag", requests.Public("approved"))
 	builder.QueryValue("tag", requests.Public(""))
@@ -95,6 +94,48 @@ func TestRequestPreparationPublicSurface(t *testing.T) {
 	assert.NotContains(t, fmt.Sprintf("%#v", preparation), "private-cookie-value")
 }
 
+func TestRequestValueReviewAndDispatch(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change bool
+		want   string
+	}{
+		{name: "escaped once", want: "/posts/a%2Fb"},
+		{name: "parameter changed after review", change: true, want: "/posts/b"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var calls int
+			client, err := requests.New(
+				requests.WithBaseURL("https://example.test"),
+				requests.WithTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					calls++
+					assert.Equal(t, http.MethodPost, req.Method)
+					assert.Equal(t, test.want, req.URL.EscapedPath())
+					return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+				})),
+			)
+			require.NoError(t, err)
+			builder := client.RequestValue(http.MethodPost, requests.Public("/posts/{id}")).
+				PathParamValue("id", requests.Public("a/b"))
+			preview, err := builder.Preview(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, requests.PreviewValueOmitted, preview.Target().Path().State())
+			review, err := builder.Prepare(t.Context(), requests.PrepareOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, requests.PreparedValuePresent, review.Target().Path().State())
+			assert.Zero(t, calls)
+
+			if test.change {
+				builder.PathParam("id", "b")
+			}
+			_, err = builder.Send(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, 1, calls)
+			assert.Equal(t, "/posts/a%2Fb", review.Target().Path().Value())
+		})
+	}
+}
+
 func TestRequestPreparationPublicPathContributors(t *testing.T) {
 	var transportCalls atomic.Int32
 	client, err := requests.New(requests.WithTransport(roundTripperFunc(func(*http.Request) (*http.Response, error) {
@@ -103,8 +144,7 @@ func TestRequestPreparationPublicPathContributors(t *testing.T) {
 	})))
 	require.NoError(t, err)
 
-	preparation, err := client.Get("/items/{id}/{id}").
-		PathValue(requests.Public("/items/{id}/{id}")).
+	preparation, err := client.RequestValue(http.MethodGet, requests.Public("/items/{id}/{id}")).
 		PathParamValue("id", requests.Public("a/b")).
 		Prepare(t.Context(), requests.PrepareOptions{})
 	require.NoError(t, err)
@@ -112,16 +152,14 @@ func TestRequestPreparationPublicPathContributors(t *testing.T) {
 	assert.Equal(t, "/items/a%2Fb/a%2Fb", preparation.Target().Path().Value())
 	assert.Zero(t, transportCalls.Load())
 
-	empty, err := client.Get("/items/{id}").
-		PathValue(requests.Public("/items/{id}")).
+	empty, err := client.RequestValue(http.MethodGet, requests.Public("/items/{id}")).
 		PathParamValue("id", requests.Public("")).
 		Prepare(t.Context(), requests.PrepareOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, requests.PreparedValuePresent, empty.Target().Path().State())
 	assert.Equal(t, "/items/", empty.Target().Path().Value())
 
-	legacyPrivate, err := client.Get("/items/{id}").
-		PathValue(requests.Public("/items/{id}")).
+	legacyPrivate, err := client.RequestValue(http.MethodGet, requests.Public("/items/{id}")).
 		PathParam("id", "private-path-canary").
 		Prepare(t.Context(), requests.PrepareOptions{})
 	require.NoError(t, err)
@@ -134,8 +172,7 @@ func TestRequestPreparationPublicPathContributors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, requests.PreparedValueRedacted, privateOuter.Target().Path().State())
 
-	queryOnly, err := client.Get("/items?{id}=value#fragment-{id}").
-		PathValue(requests.Public("/items?{id}=value#fragment-{id}")).
+	queryOnly, err := client.RequestValue(http.MethodGet, requests.Public("/items?{id}=value#fragment-{id}")).
 		PathParamValue("id", requests.Public("query-name")).
 		Prepare(t.Context(), requests.PrepareOptions{})
 	require.NoError(t, err)
@@ -292,7 +329,7 @@ func TestRequestPreparationPathAndQueryTaint(t *testing.T) {
 	client, err := requests.New(requests.WithBaseURL("https://example.test/private"))
 	require.NoError(t, err)
 
-	preparation, err := client.Get("/public").PathValue(requests.Public("/public")).Prepare(
+	preparation, err := client.RequestValue(http.MethodGet, requests.Public("/public")).Prepare(
 		t.Context(), requests.PrepareOptions{},
 	)
 	require.NoError(t, err)

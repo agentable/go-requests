@@ -12,9 +12,10 @@ replaced with a reader over the buffered bytes, and buffered helpers such as
 callers that need mutable `net/http` state use `Raw()`.
 
 `Send` owns the transport response body as soon as delivery returns it and
-closes it exactly once. Read failures wrap `ErrResponseReadFailed` and preserve
-the I/O cause. Close errors are best-effort. On success, `Raw().Body` reads from
-owned bytes.
+closes it exactly once. A buffering failure returns a nil response and a
+[`DeliveryError`](41-delivery.md#delivery-outcomes). Read failures match
+`ErrResponseReadFailed` and preserve safe I/O causes. Closing the buffered
+transport body is best-effort. On success, `Raw().Body` reads from owned bytes.
 
 A `304 Not Modified` response ends at the headers. `Send` closes the transport
 body without reading it, exposes `http.NoBody` as `Raw().Body`, and preserves
@@ -66,7 +67,7 @@ as a string.
 Diagnostics:
 
 - `Elapsed()` returns the duration from request dispatch through buffered response setup. For default streaming multipart, it also includes waiting until the producer can no longer access its borrowed parts.
-- `Attempts()` returns transport attempts for this response, including the first request.
+- `Attempts()` counts calls to `http.Client.Do`. Middleware may return a response without an attempt.
 - `Protocol()` returns the final `http.Response.Proto` string.
 - `TLS()` returns a copy of the final response TLS connection state, or nil for non-TLS responses.
 

@@ -1,20 +1,20 @@
 # go-requests
 
-Build, inspect, and send HTTP requests from Go with a reusable client, retries,
-and bounded buffered or streaming responses.
+Send HTTP requests from Go with a reusable client. Inspect a request before
+sending it, decode the whole response, or read a stream as it arrives.
 
-## Installation
+## Install
 
-Use the Go toolchain specified in [go.mod](go.mod).
+Install the client in your application module with [Go 1.27.5 or later](go.mod).
 
-```bash
+```sh
 go get github.com/agentable/go-requests
 ```
 
-## Fetch and decode a resource
+## Fetch a post
 
-The example starts a local HTTP server, fetches one post, and prints `1 hello`.
-In an application, give the reusable client your API base URL and timeout.
+This example starts a local server and prints `1 hello`. It gives the client
+a five-second timeout and limits the response to 1 MiB.
 
 ```go
 package main
@@ -22,7 +22,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"time"
@@ -30,158 +29,181 @@ import (
 	"github.com/agentable/go-requests"
 )
 
-type Post struct {
-	ID    int    `json:"id"`
-	Title string `json:"title"`
-}
-
 func main() {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, "{\"id\":1,\"title\":\"hello\"}")
+		fmt.Fprint(w, `{"id":1,"title":"hello"}`)
 	}))
 	defer server.Close()
 
 	client, err := requests.New(
 		requests.WithBaseURL(server.URL),
-		requests.WithTimeout(10*time.Second),
+		requests.WithTimeout(5*time.Second),
 	)
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 
 	resp, err := client.Get("/posts/{id}").
 		PathParam("id", "1").
+		MaxResponseBodyBytes(1 << 20).
 		Send(context.Background())
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
+	}
+	if !resp.IsSuccess() {
+		fmt.Println("HTTP", resp.StatusCode())
+		return
 	}
 
-	var post Post
+	var post struct {
+		ID    int    `json:"id"`
+		Title string `json:"title"`
+	}
 	if err := resp.DecodeJSON(&post); err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
-
 	fmt.Println(post.ID, post.Title)
 }
 ```
 
-You can also run the maintained example. [Example source](examples/fetch-post/main.go)
+`Send` reads and closes the transport body. Check the status before decoding.
+An HTTP error status can arrive with a nil Go error. Exceeding the byte limit
+returns an error matching `ErrResponseBodyTooLarge` without a partial response.
 
-```bash
-go run ./examples/fetch-post
-```
+The default client has **no overall timeout or
+buffered size limit**. Retries are off by default.
+[Defaults](SPECS/30-defaults.md) · [Buffered responses](SPECS/22-response-api-specs.md)
 
-## Review a request before sending
+## Inspect a request
 
-Choose the exit according to the caller's task.
-
-| Call | Result |
-| --- | --- |
-| `Preview(ctx)` | Detached structure with method, safe authority, metadata names, and body shape |
-| `Prepare(ctx, opts)` | Detached sanitized values with a retained-byte budget |
-| `Send(ctx)` | Delivered response with a buffered body |
-| `SendStream(ctx)` | Delivered response with a caller-owned stream |
-
-For an editorial review, explicitly mark the path, parameter, query value and
-body text that the review may show. Legacy values are private by default, and
-credential-bearing values remain private. Preparation performs no network
-delivery and leaves the builder available for a separate send.
+Reuse the client and give each builder one owner. `Preview(ctx)` shows the
+request structure. Use `Prepare` when a reviewer also needs selected values.
+Both leave the builder available for a separate `Send` or `SendStream` call.
 
 ```go
-preparation, err := client.Post("/articles/{id}").
-	PathValue(requests.Public("/articles/{id}")).
-	PathParamValue("id", requests.Public("42")).
-	QueryValue("include", requests.Public("comments")).
-	TextValue(requests.Public("approved body")).
-	Prepare(context.Background(), requests.PrepareOptions{
-		MaxPreparedBodyBytes: 1 << 20,
-	})
-if err != nil {
-	log.Fatal(err)
-}
+request := client.RequestValue(http.MethodPost, requests.Public("/posts/{id}")).
+	PathParamValue("id", requests.Public("1")).
+	TextValue(requests.Public("hello"))
 
-fmt.Println(preparation.Method())
-fmt.Println(preparation.Target().Path().Value())       // /articles/42
-fmt.Println(string(preparation.Body().Data().Bytes())) // approved body
+review, err := request.Prepare(ctx, requests.PrepareOptions{
+	MaxPreparedBodyBytes: 64,
+})
+if err != nil {
+	return err
+}
+fmt.Println(review.Target().Path().Value())       // /posts/1
+fmt.Println(string(review.Body().Data().Bytes())) // hello
 ```
 
-Use `MaxPreparedBodyBytes` to limit bytes stored in the inspection result.
-Opaque readers and multipart files remain unread. Typed JSON, XML, and YAML
-appear as body structure without invoking an encoder.
-[Request building and disclosure](SPECS/21-request-builder.md)
+Choose the method and path template once. Ordinary strings stay private.
+Approve each path parameter separately. If you change a parameter after
+review, the next send uses the new value and the review keeps the old one.
 
-## Set delivery policy
+Only mark values public if they are safe to display. Credential headers stay
+private. `MaxPreparedBodyBytes` limits retained body data only. Zero allows
+no retained bytes. Inspection leaves readers and multipart files untouched
+and skips typed JSON, XML, and YAML encoding.
+[Request inspection](SPECS/21-request-builder.md)
 
-Apply a timeout to the client or to a single request. The earlier parent
-deadline still applies. A retry policy counts attempts after the initial request.
+## Retry a read
+
+For a repeatable operation, set a request timeout and a maximum number of
+retries. With `Max: 2` the client makes up to three attempts.
 
 ```go
-resp, err := client.Get("/jobs/{id}").
-    PathParam("id", "job-1").
-    Timeout(5 * time.Second).
-    Retry(requests.RetryPolicy{
-        Max:     2,
-        Backoff: requests.ConstantBackoffStrategy(200 * time.Millisecond),
-    }).
-    Send(ctx)
+resp, err := client.Get("/posts/1").
+	Timeout(3 * time.Second).
+	MaxResponseBodyBytes(1 << 20).
+	Retry(requests.RetryPolicy{
+		Max:     2,
+		Backoff: requests.ConstantBackoffStrategy(200 * time.Millisecond),
+	}).
+	Send(ctx)
 if err != nil {
-    return err
+	return err
 }
-fmt.Println(resp.StatusCode())
+fmt.Println(resp.StatusCode(), resp.Attempts())
 ```
 
-Use `NoRetry()` to override client retries. A replayable body can be restored
-for another attempt. Opaque one-use bodies are attempted once. The client honors
-`Retry-After` on supported responses and reports errors while closing or
-recreating request bodies. [Retry and delivery](SPECS/41-delivery.md)
+An earlier parent deadline still applies. The client honors `Retry-After` on
+429 and 503 by default. `NoRetry()` disables client retries for one request.
+If a retry requires resending a one-use body, delivery fails with
+`ErrRequestBodyNotReplayable`. [Retry and delivery](SPECS/41-delivery.md)
 
-## Stream events
+## Handle a delivery failure
 
-A successful stream belongs to the caller. Close it even after reaching EOF
-and check for late request-body cleanup failures.
+A failed `Send` or `SendStream` returns a nil response. Setup errors keep their
+original classification. Once delivery begins, use `errors.AsType` to read
+the status, attempt count and time spent through cleanup. A rejected redirect
+can have a status such as 301. Zero means there was no final response.
 
 ```go
-stream, err := client.Get("/events").SendStream(context.Background())
-if err != nil {
-	log.Fatal(err)
+if detail, ok := errors.AsType[*requests.DeliveryError](err); ok {
+	fmt.Println(detail.StatusCode, detail.Attempts, detail.Elapsed)
 }
+if limit, ok := errors.AsType[*requests.ResponseBodyLimitError](err); ok {
+	fmt.Println(limit.ObservedBytes, limit.LimitBytes)
+}
+```
 
-var readErr error
-for line, err := range stream.Lines() {
+Use `errors.Is` for causes such as `context.Canceled` and
+`requests.ErrAutoRedirectDisabled`. A completed 503 response still comes with
+a nil Go error. [Delivery outcomes](SPECS/41-delivery.md#delivery-outcomes)
+
+## Read a stream
+
+Use `SendStream` for large downloads or long-lived responses. Close the
+stream even after EOF and check for cleanup errors. This helper uses the
+standard `io` and `errors` packages to copy a response to a caller-owned writer.
+
+```go
+func download(ctx context.Context, client *requests.Client, dst io.Writer) (err error) {
+	stream, err := client.Get("/posts/export").SendStream(ctx)
 	if err != nil {
-		readErr = err
-		break
+		return err
 	}
-	fmt.Printf("event: %s\n", line)
-}
-closeErr := stream.Close()
-if err := errors.Join(readErr, closeErr); err != nil {
-	log.Fatal(err)
+	defer func() { err = errors.Join(err, stream.Close()) }()
+
+	if stream.StatusCode() != http.StatusOK {
+		return fmt.Errorf("unexpected HTTP status %d", stream.StatusCode())
+	}
+	_, err = io.Copy(dst, stream)
+	return err
 }
 ```
 
-When a redirect returns both metadata and an error, the response body is already
-closed. [Streaming contract](SPECS/23-streaming-api-specs.md)
+The stream implements `io.ReadCloser`. Closing `stream.Raw().Body` runs the
+same cleanup. During an upload, keep borrowed files open until close returns.
+A blocked upload read can delay cleanup beyond the request deadline.
 
-## Use optional transports and profiles
+The buffered size limit does not apply to streams. For line-oriented data,
+`stream.Lines()` uses a 512 KiB scanner limit and yields read errors. Choose
+one way to read the stream because the scanner can read ahead.
+[Stream ownership](SPECS/23-streaming-api-specs.md)
+
+## Add a transport or profile
 
 | Install | Use |
 | --- | --- |
-| `go get github.com/agentable/go-requests/browser` | Add browser-style default headers and ordered-header intent with a client profile |
-| `go get github.com/agentable/go-requests/fingerprint` | Configure TLS ClientHello interoperability through a managed profile |
-| `go get github.com/agentable/go-requests/http3` | Pass an HTTP/3 transport through `WithTransport` and close it after its clients are done |
+| `go get github.com/agentable/go-requests/browser` | Browser-style header defaults and ordering preferences |
+| `go get github.com/agentable/go-requests/fingerprint` | TLS ClientHello profiles |
+| `go get github.com/agentable/go-requests/http3` | HTTP/3 transport for `WithTransport` |
 
-Pass a configured client to another SDK using `AsHTTPClient` when the SDK
-accepts a standard client. Retain any closable custom transport for the
-lifetime of clients that use it.
-[Client transport rules](SPECS/20-client-api-specs.md) · [Profiles](SPECS/25-profile-api-specs.md)
+Use `client.AsHTTPClient()` for an SDK that accepts a standard HTTP client.
+The snapshot excludes builder headers, auth, middleware, and retry policy.
+Close a custom transport after every client and clone has finished using it.
+[Transport rules](SPECS/20-client-api-specs.md) · [Profiles](SPECS/25-profile-api-specs.md)
 
-## Choosing a response mode
+## Development
 
-Use `Send` for bounded responses that need repeated reads or decoding. Use `SendStream` for incremental delivery and close the body when the consumer stops. [Request lifecycle](SPECS/00-overview.md)
+Run `go run ./examples/fetch-post` from the repository root to try the
+[local example](examples/fetch-post/main.go).
+[Contributing](CONTRIBUTING.md) · [Repository guide](Agents.md)
 
 ## License
 
-The Agentable Commercial License covers use with Agentable platform services
-and direct integrations. [License terms](LICENSE)
+[Agentable Commercial License](LICENSE)

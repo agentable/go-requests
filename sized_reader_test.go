@@ -257,32 +257,49 @@ func TestSizedReaderDoesNotReplayOnResponseLoss(t *testing.T) {
 	assert.Equal(t, 1, calls)
 }
 
-func TestSendStreamRetainsRejectedRedirectMetadata(t *testing.T) {
-	veto := errors.New("redirect veto")
-	closes := 0
-	httpClient := &http.Client{
-		Transport: testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
-			return &http.Response{
-				StatusCode: http.StatusMovedPermanently,
-				Header:     http.Header{"Location": {"/other"}, "X-Request-Id": {"observed"}},
-				Body:       &countedCloseBody{Reader: strings.NewReader("redirect"), closes: &closes}, Request: req,
-			}, nil
-		}),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return veto },
+func TestRejectedRedirectReturnsOnlyDeliveryError(t *testing.T) {
+	for _, mode := range []string{"buffered", "stream"} {
+		t.Run(mode, func(t *testing.T) {
+			veto := errors.New("redirect veto")
+			closes := 0
+			var deliveryContext context.Context
+			httpClient := &http.Client{
+				Transport: testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					deliveryContext = req.Context()
+					_ = req.Body.Close()
+					return &http.Response{
+						StatusCode: http.StatusMovedPermanently,
+						Header:     http.Header{"Location": {"/private-destination"}, "X-Request-Id": {"private-id"}},
+						Body:       &countedCloseBody{Reader: strings.NewReader("redirect"), closes: &closes}, Request: req,
+					}, nil
+				}),
+				CheckRedirect: func(*http.Request, []*http.Request) error { return veto },
+			}
+			builder := newTestClient(t, WithHTTPClient(httpClient)).Post("https://example.test/private-source").
+				SizedReader(strings.NewReader("payload"), "", 7).Timeout(time.Second)
+			var err error
+			if mode == "buffered" {
+				var resp *Response
+				resp, err = builder.Send(t.Context())
+				assert.Nil(t, resp)
+			} else {
+				var stream *StreamResponse
+				stream, err = builder.SendStream(t.Context())
+				assert.Nil(t, stream)
+			}
+
+			assert.ErrorIs(t, err, veto)
+			detail, ok := errors.AsType[*DeliveryError](err)
+			require.True(t, ok)
+			assert.Equal(t, http.StatusMovedPermanently, detail.StatusCode)
+			assert.Equal(t, 1, detail.Attempts)
+			assert.Positive(t, detail.Elapsed)
+			assert.NotContains(t, err.Error(), "private-")
+			assert.NotContains(t, detail.Unwrap().Error(), "private-")
+			assert.ErrorIs(t, deliveryContext.Err(), context.Canceled)
+			assert.Equal(t, 1, closes)
+		})
 	}
-	resp, err := newTestClient(t, WithHTTPClient(httpClient)).Post("https://example.test/mutation").
-		SizedReader(strings.NewReader("payload"), "", 7).Timeout(time.Second).SendStream(t.Context())
-	assert.ErrorIs(t, err, veto)
-	require.NotNil(t, resp)
-	assert.Equal(t, http.StatusMovedPermanently, resp.StatusCode())
-	assert.Equal(t, "observed", resp.Header().Get("X-Request-Id"))
-	assert.Equal(t, "/mutation", resp.URL().Path)
-	assert.Equal(t, 1, resp.Attempts())
-	assert.Positive(t, resp.Elapsed())
-	assert.ErrorIs(t, resp.Raw().Request.Context().Err(), context.Canceled)
-	require.NoError(t, resp.Close())
-	require.NoError(t, resp.Close())
-	assert.Equal(t, 1, closes)
 }
 
 func TestSendStreamClosesMiddlewareErrorResponse(t *testing.T) {
@@ -297,10 +314,12 @@ func TestSendStreamClosesMiddlewareErrorResponse(t *testing.T) {
 	}))
 	resp, err := client.Get("https://example.test").Timeout(time.Second).SendStream(t.Context())
 	assert.ErrorIs(t, err, deliveryErr)
-	require.NotNil(t, resp)
-	assert.Equal(t, http.StatusAccepted, resp.StatusCode())
-	assert.ErrorIs(t, resp.Close(), closeErr)
-	require.NoError(t, resp.Raw().Body.Close())
+	assert.Nil(t, resp)
+	assert.ErrorIs(t, err, closeErr)
+	detail, ok := errors.AsType[*DeliveryError](err)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusAccepted, detail.StatusCode)
+	assert.Zero(t, detail.Attempts)
 	assert.Equal(t, 1, body.closes)
 }
 

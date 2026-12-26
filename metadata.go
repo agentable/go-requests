@@ -35,14 +35,6 @@ func privateValue(value string) Value {
 	return Value{value: value}
 }
 
-func newRequestTarget(path string) requestTarget {
-	return requestTarget{path: privateValue(path)}
-}
-
-func (t *requestTarget) setPath(value Value) {
-	t.path = value
-}
-
 func (t *requestTarget) setPathParam(name, value string) {
 	t.setPathParamValue(name, privateValue(value))
 }

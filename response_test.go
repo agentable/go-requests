@@ -1353,21 +1353,28 @@ func TestBufferedResponseBodyLimit(t *testing.T) {
 			wantReadBytes: len("exact"),
 		},
 		{
+			name:          "unknown length exactly at limit",
+			limitBytes:    4,
+			payload:       "four",
+			contentLength: -1,
+			wantReadBytes: 4,
+		},
+		{
 			name:          "declared oversize",
-			limitBytes:    5,
-			payload:       "oversize",
-			contentLength: int64(len("oversize")),
+			limitBytes:    4,
+			payload:       "0123456789",
+			contentLength: 10,
 			wantErr:       true,
-			wantObserved:  int64(len("oversize")),
+			wantObserved:  10,
 		},
 		{
 			name:          "chunked oversize",
-			limitBytes:    5,
+			limitBytes:    4,
 			payload:       "oversize",
 			contentLength: -1,
 			wantErr:       true,
-			wantObserved:  6,
-			wantReadBytes: 6,
+			wantObserved:  5,
+			wantReadBytes: 5,
 		},
 	}
 
@@ -1400,6 +1407,10 @@ func TestBufferedResponseBodyLimit(t *testing.T) {
 
 			assert.Nil(t, resp)
 			assert.ErrorIs(t, err, ErrResponseBodyTooLarge)
+			delivery, ok := errors.AsType[*DeliveryError](err)
+			require.True(t, ok)
+			assert.Equal(t, http.StatusOK, delivery.StatusCode)
+			assert.Equal(t, 1, delivery.Attempts)
 			var detail *ResponseBodyLimitError
 			if assert.ErrorAs(t, err, &detail) {
 				assert.Equal(t, test.limitBytes, detail.LimitBytes)
@@ -1454,7 +1465,7 @@ func TestSendStreamDoesNotPreReadAndClosesBodyOnce(t *testing.T) {
 	assert.Zero(t, body.readCount)
 	assert.Zero(t, body.closeCount)
 	assert.Equal(t, http.StatusNotModified, resp.StatusCode())
-	_, err = resp.Body().Read(make([]byte, 1))
+	_, err = resp.Read(make([]byte, 1))
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	require.NoError(t, resp.Close())
 	require.NoError(t, resp.Close())

@@ -66,15 +66,22 @@ type deliverySnapshot struct {
 }
 
 type openedDelivery struct {
+	deliveryCleanup
 	request              *http.Request
 	client               clientSnapshot
 	middlewares          []Middleware
 	retryPolicy          RetryPolicy
 	maxResponseBodyBytes int64
-	multipartLifecycle   *multipartSourceLifecycle
-	rawBody              *deliveryBody
-	cancel               context.CancelFunc
 	start                time.Time
+	attempts             int
+}
+
+// deliveryCleanup moves to a successful stream. Every other exit runs it
+// before returning, even if middleware stopped the request before dispatch.
+type deliveryCleanup struct {
+	multipartLifecycle *multipartSourceLifecycle
+	rawBody            *deliveryBody
+	cancel             context.CancelFunc
 }
 
 func (b *RequestBuilder) compileDeliverySnapshot() (*deliverySnapshot, error) {
@@ -201,24 +208,42 @@ func (s *deliverySnapshot) openDelivery(ctx context.Context) (*openedDelivery, e
 		middlewares:          slices.Clone(s.middlewares),
 		retryPolicy:          s.retryPolicy,
 		maxResponseBodyBytes: s.maxResponseBodyBytes,
-		multipartLifecycle:   preparedBody.multipartLifecycle,
-		rawBody:              rawBody,
-		cancel:               cancel,
-		start:                start,
+		deliveryCleanup: deliveryCleanup{
+			multipartLifecycle: preparedBody.multipartLifecycle,
+			rawBody:            rawBody,
+			cancel:             cancel,
+		},
+		start: start,
 	}, nil
 }
 
-func (d *openedDelivery) stopMultipart() {
+func (d *deliveryCleanup) stopMultipart() {
 	if d.multipartLifecycle != nil {
 		d.multipartLifecycle.stop()
 	}
 }
 
-func (d *openedDelivery) waitMultipart() error {
-	if d.multipartLifecycle == nil {
-		return nil
+// finish cancels before closing a response that might wait for cancellation.
+// Closing the original request body prevents new reads while active ones exit.
+func (d *deliveryCleanup) finish(body io.Closer) error {
+	d.stopMultipart()
+	if d.cancel != nil {
+		d.cancel()
 	}
-	return d.multipartLifecycle.wait()
+	if d.rawBody != nil {
+		_ = d.rawBody.Close()
+	}
+	var err error
+	if body != nil {
+		err = body.Close()
+	}
+	if d.multipartLifecycle != nil {
+		err = errors.Join(err, d.multipartLifecycle.wait())
+	}
+	if d.rawBody != nil {
+		d.rawBody.reads.active.Wait()
+	}
+	return err
 }
 
 type multipartResponseBody struct {
@@ -277,15 +302,7 @@ func (b *deliveryBody) Close() error {
 	return b.close()
 }
 
-func (b *deliveryBody) closeAndWaitForReads() {
-	if b != nil {
-		_ = b.Close()
-		b.reads.active.Wait()
-	}
-}
-
-func (d *openedDelivery) do() (*http.Response, int, error) {
-	attempts := 0
+func (d *openedDelivery) do() (*http.Response, error) {
 	req := d.request
 	snap := &d.client
 	ctx := req.Context()
@@ -308,7 +325,7 @@ func (d *openedDelivery) do() (*http.Response, int, error) {
 			}
 
 			var err error
-			attempts++
+			d.attempts++
 			resp, err = snap.httpClient.Do(req)
 			if resp != nil {
 				if err != nil {
@@ -319,18 +336,15 @@ func (d *openedDelivery) do() (*http.Response, int, error) {
 					emptyHTTP2NotModifiedBody(resp)
 				}
 			}
-			diagnosticErr := sanitizeURLDiagnosticError(err)
+			diagnosticErr := safeDeliveryCause(err)
 
 			if err != nil {
-				errs = append(errs, fmt.Errorf("attempt %d/%d: %w", attempt+1, retry.Max+1, diagnosticErr))
+				errs = append(errs, diagnosticErr)
 			}
 
 			shouldRetry := retry.ShouldRetry(req, resp, err)
 			if !shouldRetry || attempt == retry.Max {
 				if err != nil {
-					if snap.logger != nil {
-						snap.logger.Errorf("Error after %d attempts: %v", attempt+1, diagnosticErr)
-					}
 					if len(errs) > 1 {
 						return resp, errors.Join(errs...)
 					}
@@ -384,7 +398,7 @@ func (d *openedDelivery) do() (*http.Response, int, error) {
 	}
 
 	resp, err := finalHandler(req)
-	if attempts == 0 {
+	if d.attempts == 0 {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
@@ -392,7 +406,7 @@ func (d *openedDelivery) do() (*http.Response, int, error) {
 			_ = originalBody.Close()
 		}
 	}
-	return resp, attempts, err
+	return resp, err
 }
 
 const maxRetryDrainBytes = 64 << 10
@@ -422,138 +436,93 @@ func drainAndCloseBody(body io.ReadCloser) error {
 	return errors.Join(drainErr, body.Close())
 }
 
-// Send executes the HTTP request.
-//
-// Invalid fluent preparation input is returned here before client snapshot,
-// body preparation, middleware, or transport dispatch.
-//
-// Send takes a snapshot of the client at call time; later mutations on the
-// client do not affect this in-flight request.
-//
-// Cancellation: ctx propagates through dial, TLS handshake, request header
-// read, body read, retry backoff, and stream callbacks. When ctx is canceled
-// before the response arrives, Send returns ctx.Err() and any partial response
-// is closed internally. On success, Send fully reads and closes the transport
-// body before returning the buffered Response. For a 304 Not Modified response,
-// Send closes the transport body without reading it and returns an empty body
-// with the original response metadata. For default streaming multipart, Send
-// also waits until borrowed FilePart.Body values can no longer be read. Send
-// also waits for active Reader and SizedReader source reads. Context cancellation
-// cannot interrupt an arbitrary source Read, so it can delay Send's return.
-//
-// Retries: if the request body cannot be replayed, retries that would need to
-// resend the body return [ErrRequestBodyNotReplayable] instead of silently
-// re-sending or silently skipping.
-func (b *RequestBuilder) Send(ctx context.Context) (*Response, error) {
+// deliver transfers ownership only on success. Preflight and body setup
+// errors are returned unchanged. Failures from do onward include diagnostics.
+func (b *RequestBuilder) deliver(ctx context.Context) (*openedDelivery, *http.Response, error) {
 	if ctx == nil {
-		return nil, ErrRequestCreationFailed
+		return nil, nil, ErrRequestCreationFailed
 	}
 	snapshot, err := b.compileDeliverySnapshot()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	opened, err := snapshot.openDelivery(ctx)
 	if err != nil {
+		return nil, nil, err
+	}
+
+	resp, err := opened.do()
+	if err == nil && resp != nil {
+		if resp.Body == nil {
+			resp.Body = http.NoBody
+		}
+		return opened, resp, nil
+	}
+	if err == nil {
+		err = ErrResponseNil
+	}
+	var body io.Closer
+	if resp != nil {
+		body = resp.Body
+	}
+	err = errors.Join(err, opened.finish(body))
+	return nil, nil, opened.failure(resp, err)
+}
+
+func (d *openedDelivery) failure(resp *http.Response, cause error) *DeliveryError {
+	err := &DeliveryError{
+		Attempts: d.attempts,
+		Elapsed:  time.Since(d.start),
+		cause:    safeDeliveryCause(cause),
+	}
+	if resp != nil {
+		err.StatusCode = resp.StatusCode
+	}
+	if d.client.logger != nil {
+		d.client.logger.Errorf("Error executing request: %v", err)
+	}
+	return err
+}
+
+// Send reads and closes the final response. Any HTTP status can succeed.
+// A 304 keeps its metadata and has an empty body. On failure Send returns a
+// nil response and, once delivery has begun, a [DeliveryError].
+//
+// The caller context governs transport, retries and response reads. Send
+// waits for active request source reads before returning. A blocked source
+// can delay cleanup beyond the deadline.
+func (b *RequestBuilder) Send(ctx context.Context) (*Response, error) {
+	opened, resp, err := b.deliver(ctx) //nolint:bodyclose // newResponse calls bufferBody, which defers Close even on failure.
+	if err != nil {
 		return nil, err
 	}
-	defer opened.rawBody.closeAndWaitForReads()
-	if opened.cancel != nil {
-		defer opened.cancel()
-	}
-
-	resp, attempts, err := opened.do()
-	if err != nil {
-		opened.stopMultipart()
-		if opened.rawBody != nil {
-			_ = opened.rawBody.Close()
-		}
-		if opened.client.logger != nil {
-			opened.client.logger.Errorf("Error executing request: %v", err)
-		}
-		if resp != nil {
-			_ = resp.Body.Close()
-		}
-		return nil, errors.Join(err, opened.waitMultipart())
-	}
-
-	if resp == nil {
-		opened.stopMultipart()
-		if opened.client.logger != nil {
-			opened.client.logger.Errorf("Response is nil")
-		}
-		return nil, errors.Join(ErrResponseNil, opened.waitMultipart())
-	}
-
 	if opened.multipartLifecycle != nil {
 		resp.Body = multipartResponseBody{ReadCloser: resp.Body, lifecycle: opened.multipartLifecycle}
 	}
-	response, responseErr := newResponse(resp, &opened.client, opened.maxResponseBodyBytes, opened.request.Method)
-	multipartErr := opened.waitMultipart()
-	if multipartErr != nil {
-		return nil, errors.Join(responseErr, multipartErr)
+	response, readErr := newResponse(resp, &opened.client, opened.maxResponseBodyBytes, opened.request.Method)
+	if err := errors.Join(readErr, opened.finish(nil)); err != nil {
+		return nil, opened.failure(resp, err)
 	}
-	if response != nil {
-		response.elapsed = time.Since(opened.start)
-		response.attempts = attempts
-	}
-	return response, responseErr
+	response.elapsed = time.Since(opened.start)
+	response.attempts = opened.attempts
+	return response, nil
 }
 
-// SendStream sends the request and returns an unbuffered streaming response.
-// An HTTP/2 304 with positive representation length reads as an empty stream.
-// Invalid fluent preparation input is returned before any body or transport work.
-// If delivery returns both a response and an error, the returned StreamResponse
-// retains its metadata but is already closed; its body must not be read. A
-// successful streaming multipart request may continue reading borrowed parts
-// after SendStream returns; keep them open until StreamResponse.Close returns.
-// Raw Reader and SizedReader sources have the same read completion boundary.
-// A blocked source Read can delay Close or failed delivery beyond the deadline.
+// SendStream returns a caller-owned [StreamResponse]. Read it directly and
+// close it even after EOF. Keep borrowed upload sources open until Close
+// returns. A blocked source can delay cleanup beyond the deadline.
+//
+// On failure SendStream returns a nil stream and, once delivery has begun,
+// a [DeliveryError]. The library completes cleanup before returning the error.
 func (b *RequestBuilder) SendStream(ctx context.Context) (*StreamResponse, error) {
-	if ctx == nil {
-		return nil, ErrRequestCreationFailed
-	}
-	snapshot, err := b.compileDeliverySnapshot()
+	opened, resp, err := b.deliver(ctx) //nolint:bodyclose // Ownership transfers to the stream on success.
 	if err != nil {
 		return nil, err
 	}
-	opened, err := snapshot.openDelivery(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, attempts, err := opened.do() //nolint:bodyclose // StreamResponse owns cleanup; failed delivery is closed below.
-	if err != nil {
-		if opened.client.logger != nil {
-			opened.client.logger.Errorf("Error executing request: %v", err)
-		}
-	}
-
-	if resp == nil {
-		opened.stopMultipart()
-		if opened.cancel != nil {
-			opened.cancel()
-		}
-		opened.rawBody.closeAndWaitForReads()
-		if err != nil {
-			return nil, errors.Join(err, opened.waitMultipart())
-		}
-		if opened.client.logger != nil {
-			opened.client.logger.Errorf("Response is nil")
-		}
-		return nil, errors.Join(ErrResponseNil, opened.waitMultipart())
-	}
-
-	response := newStreamResponse(resp, opened.cancel, opened.multipartLifecycle, opened.rawBody)
-	response.elapsed = time.Since(opened.start)
-	response.attempts = attempts
-	if err != nil {
-		opened.stopMultipart()
-		closeErr := response.Close()
-		resp.Body = http.NoBody
-		return response, errors.Join(err, closeErr)
-	}
-	emptyHTTP2NotModifiedBody(resp)
-	return response, nil
+	stream := newStreamResponse(resp, opened.deliveryCleanup)
+	stream.elapsed = time.Since(opened.start)
+	stream.attempts = opened.attempts
+	return stream, nil
 }
 
 func canReplayRequestBody(req *http.Request) bool {

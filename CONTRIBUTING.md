@@ -1,45 +1,40 @@
-# Contributing to requests
+# Contributing to go-requests
 
-Contributions to `requests` are welcome when they keep the API small, explicit,
-and easy to reason about.
+Start with the request a caller makes. Show what they expected and what
+happened during [inspection, delivery, or response handling](SPECS/00-overview.md).
 
-## How to Contribute
+## Report an issue
 
-### Reporting Issues
+Check for an existing issue first. Include the Go and module versions, a small
+reproduction, and the observed status or error class. Prefer a local HTTP
+server like the one in the [fetch example](examples/fetch-post/main.go).
+Remove credentials, private URLs, headers, cookies, payloads, and personal
+data from reproductions and logs.
 
-Before submitting an issue, please check the issue tracker to avoid duplicates. When creating an issue, provide as much information as possible to help us understand and address the problem quickly.
+## Prepare a change
 
-### Submitting Patches
+1. Work on a branch in your fork. Follow the [repository guide](Agents.md)
+   to locate the contract and tests for the affected request path.
+2. Reproduce the issue with a local fixture. Check caller-visible behavior,
+   including cancellation, retries, and body ownership where relevant.
+3. Keep the public API small. Choose clear names, document the observable
+   result, and update [usage examples](README.md) when behavior changes.
 
-1. **Fork the repository** on GitHub.
-2. **Clone your fork** to your local machine.
-3. **Create a new branch** for your change.
-4. **Make your change**. Keep code clear, tested, and narrowly scoped.
-5. **Commit your change**. Use a clear commit message.
-6. **Push your changes** to your fork on GitHub.
-7. **Submit a pull request**. Include a clear description of the changes and any relevant issue numbers.
+## Run checks
 
-Run `task test` plus `task lint` for root-only changes. Run `task test:all`
-plus `task lint:all` when a change touches extension modules or shared
-contracts.
+Run the focused test first, then choose checks from the repository root.
 
-### Code Style
+| Scope | Commands |
+| --- | --- |
+| Root client | `task test` and `task lint` |
+| Shared contracts or extensions | `task test:all` and `task lint:all` |
+| Full verification including extensions | `task verify:all` |
 
-Follow the conventions used throughout the project. Prefer clear names,
-accurate comments, and small public surfaces.
+Check `go env GOWORK` when testing local changes across modules. With
+`GOWORK=off`, extensions use the root version declared in each `go.mod`.
+The all-module tests tidy dependencies and full verification formats code.
+Review the diff before committing.
 
-### Adding Documentation
-
-Documentation changes are as valuable as code changes when they clarify real
-behavior for users or maintainers.
-
-## Conduct
-
-Keep discussion respectful, specific, and focused on the code or documentation
-under review.
-
-## Questions?
-
-If you have any questions about contributing, please reach out by opening an issue or contacting the project maintainers directly.
-
-Thank you for your interest in contributing to `requests`.
+Open a focused pull request from your fork. Link related issues, explain the
+caller-visible result, and list the checks you ran. Keep review comments
+specific and respectful.

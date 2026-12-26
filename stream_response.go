@@ -3,8 +3,6 @@ package requests
 import (
 	"bufio"
 	"bytes"
-	"context"
-	"errors"
 	"io"
 	"iter"
 	"net/http"
@@ -13,33 +11,27 @@ import (
 	"time"
 )
 
-// StreamResponse is an unbuffered HTTP response whose body is owned by the caller.
+// StreamResponse is an unbuffered HTTP response. Read it directly and call
+// Close even after EOF to release the request and finish upload cleanup.
 type StreamResponse struct {
-	elapsed            time.Duration
-	attempts           int
-	cancel             context.CancelFunc
-	closeOnce          sync.Once
-	closeErr           error
-	multipartLifecycle *multipartSourceLifecycle
-	rawBody            *deliveryBody
-	rawResponse        *http.Response
+	elapsed     time.Duration
+	attempts    int
+	rawResponse *http.Response
+	body        io.ReadCloser
+	cleanup     deliveryCleanup
+	closeOnce   sync.Once
+	closeErr    error
 }
 
-func newStreamResponse(
-	resp *http.Response,
-	cancel context.CancelFunc,
-	multipartLifecycle *multipartSourceLifecycle,
-	rawBody *deliveryBody,
-) *StreamResponse {
-	return &StreamResponse{
-		rawResponse:        resp,
-		cancel:             cancel,
-		multipartLifecycle: multipartLifecycle,
-		rawBody:            rawBody,
-	}
+func newStreamResponse(resp *http.Response, cleanup deliveryCleanup) *StreamResponse {
+	emptyHTTP2NotModifiedBody(resp)
+	stream := &StreamResponse{rawResponse: resp, body: resp.Body, cleanup: cleanup}
+	resp.Body = stream
+	return stream
 }
 
-// Raw returns the underlying HTTP response for callers that need net/http details.
+// Raw returns the underlying HTTP response. Its Body is the stream itself.
+// Replacing that field does not change which body the stream reads and closes.
 func (r *StreamResponse) Raw() *http.Response {
 	return r.rawResponse
 }
@@ -74,15 +66,16 @@ func (r *StreamResponse) Attempts() int {
 	return r.attempts
 }
 
-// Body returns the response body. The caller must close the response.
-func (r *StreamResponse) Body() io.ReadCloser {
-	return r.rawResponse.Body
+// Read reads from the response body. Read errors do not trigger retries.
+func (r *StreamResponse) Read(p []byte) (int, error) {
+	return r.body.Read(p)
 }
 
-// Lines returns an iterator over streamed response body lines.
+// Lines scans the stream and yields each line or a terminal scanner error.
+// Scanning may read ahead. Use either Lines or Read for a given stream.
 func (r *StreamResponse) Lines() iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
-		scanner := bufio.NewScanner(r.rawResponse.Body)
+		scanner := bufio.NewScanner(r)
 		scanBuf := make([]byte, 0, maxStreamBufferSize)
 		scanner.Buffer(scanBuf, maxStreamBufferSize)
 
@@ -103,26 +96,7 @@ func (r *StreamResponse) Lines() iter.Seq2[[]byte, error] {
 // A blocked source Read can delay Close. Multipart parts remain borrowed.
 func (r *StreamResponse) Close() error {
 	r.closeOnce.Do(func() {
-		if r.multipartLifecycle != nil {
-			r.multipartLifecycle.stop()
-		}
-		if r.cancel != nil {
-			r.cancel()
-		}
-		if r.rawBody != nil {
-			_ = r.rawBody.Close()
-		}
-		var bodyErr error
-		if r.rawResponse != nil && r.rawResponse.Body != nil {
-			bodyErr = r.rawResponse.Body.Close()
-		}
-		if r.multipartLifecycle != nil {
-			bodyErr = errors.Join(bodyErr, r.multipartLifecycle.wait())
-		}
-		if r.rawBody != nil {
-			r.rawBody.reads.active.Wait()
-		}
-		r.closeErr = bodyErr
+		r.closeErr = r.cleanup.finish(r.body)
 	})
 	return r.closeErr
 }

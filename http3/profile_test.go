@@ -214,7 +214,7 @@ func TestTransportMultipartLifecycle(t *testing.T) {
 		}
 		require.NoError(t, result.err)
 		require.Equal(t, "HTTP/3.0", result.response.Raw().Proto)
-		responseBody, err := io.ReadAll(result.response.Body())
+		responseBody, err := io.ReadAll(result.response)
 		require.NoError(t, err)
 		require.Equal(t, "rejected", string(responseBody))
 

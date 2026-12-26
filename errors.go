@@ -101,7 +101,7 @@ var (
 	ErrAutoRedirectDisabled = errors.New("auto redirect disabled")
 
 	// ErrTooManyRedirects is returned when a redirect chain exceeds the
-	// configured limit. Wrapped errors include the observed limit.
+	// configured limit.
 	ErrTooManyRedirects = errors.New("too many redirects")
 
 	// ErrRedirectNotAllowed is returned by [HostRedirectPolicy]

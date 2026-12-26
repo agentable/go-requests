@@ -54,7 +54,7 @@ func TestRequestPlanSnapshotsResolvedTargetAndTaggedMetadata(t *testing.T) {
 	assert.Zero(t, param.authorityOccurrences)
 
 	// Mutating the compiled snapshot must not write back to the builder.
-	plan.target.setPath(Public("/changed"))
+	plan.target.path = Public("/changed")
 	plan.target.pathParams["id"] = Public("changed")
 	plan.requestMetadata.queries[0].value = Public("changed")
 	assert.Equal(t, "/items/{id}?request=two", builder.target.path.rawValue())
@@ -133,8 +133,7 @@ func TestRequestPlanPreservesCookieDisclosureAcrossPrecedence(t *testing.T) {
 }
 
 func TestRequestPlanPathTraceRetainsSourceWithoutResolvedStringInference(t *testing.T) {
-	builder := newTestClient(t).Get("https://example.test").
-		PathValue(Public("https://{host}.example.test/items/{id}?{id}=value#fragment")).
+	builder := newTestClient(t).RequestValue(http.MethodGet, Public("https://{host}.example.test/items/{id}?{id}=value#fragment")).
 		PathParam("id", "private-id").
 		PathParam("host", "private-host")
 
@@ -155,8 +154,7 @@ func TestRequestPlanPathTraceRetainsSourceWithoutResolvedStringInference(t *test
 
 func TestRequestPlanPathParamValueTraceAndEscaping(t *testing.T) {
 	path := "/items/{id}/{id}?q={id}#fragment-{id}"
-	builder := newTestClient(t).Get(path).
-		PathValue(Public(path)).
+	builder := newTestClient(t).RequestValue(http.MethodGet, Public(path)).
 		PathParamValue("id", Public("a/b"))
 
 	facts, err := builder.compilePlan()
@@ -171,8 +169,7 @@ func TestRequestPlanPathParamValueTraceAndEscaping(t *testing.T) {
 	assert.Equal(t, 1, param.fragmentOccurrences)
 
 	queryOnly := "/items?{id}=value#fragment-{id}"
-	queryFacts, err := newTestClient(t).Get(queryOnly).
-		PathValue(Public(queryOnly)).
+	queryFacts, err := newTestClient(t).RequestValue(http.MethodGet, Public(queryOnly)).
 		PathParamValue("id", Public("query-name")).
 		compilePlan()
 	require.NoError(t, err)
@@ -183,8 +180,7 @@ func TestRequestPlanPathParamValueTraceAndEscaping(t *testing.T) {
 	assert.Equal(t, 1, queryParam.fragmentOccurrences)
 
 	repeatedQuery := "/items?&{id}=first&{id}&{id}=one={id}&literal={id}&&%7Bid%7D=encoded&"
-	repeatedFacts, err := newTestClient(t).Get(repeatedQuery).
-		PathValue(Public(repeatedQuery)).
+	repeatedFacts, err := newTestClient(t).RequestValue(http.MethodGet, Public(repeatedQuery)).
 		PathParamValue("id", Public("query-name")).
 		compilePlan()
 	require.NoError(t, err)
@@ -194,8 +190,7 @@ func TestRequestPlanPathParamValueTraceAndEscaping(t *testing.T) {
 	assert.Equal(t, "&query-name=first&query-name&query-name=one=query-name&literal=query-name&&%7Bid%7D=encoded&", repeatedFacts.targetURL.RawQuery)
 
 	unmatched := "/items/{missing}"
-	unmatchedFacts, err := newTestClient(t).Get(unmatched).
-		PathValue(Public(unmatched)).
+	unmatchedFacts, err := newTestClient(t).RequestValue(http.MethodGet, Public(unmatched)).
 		PathParamValue("unused", Public("ignored")).
 		compilePlan()
 	require.NoError(t, err)
@@ -246,8 +241,7 @@ func TestRequestPlanPathTraceTracksBasePathProvenance(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			builder := newTestClient(t, WithBaseURL(test.baseURL)).Get(test.path.rawValue())
-			builder.PathValue(test.path)
+			builder := newTestClient(t, WithBaseURL(test.baseURL)).RequestValue(http.MethodGet, test.path)
 			for name, value := range test.params {
 				builder.PathParam(name, value)
 			}

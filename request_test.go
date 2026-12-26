@@ -179,12 +179,14 @@ func TestMiddlewareShortCircuitSendStreamCleanup(t *testing.T) {
 					Multipart(NewMultipart().FileString("upload", "payload.txt", "payload")).
 					SendStream(t.Context())
 				if test.wantErr != nil {
+					assert.Nil(t, resp)
+					detail, ok := errors.AsType[*DeliveryError](err)
+					require.True(t, ok)
+					assert.Zero(t, detail.Attempts)
 					if test.wantResponseClosed {
-						require.NotNil(t, resp)
-						assert.Equal(t, http.StatusBadGateway, resp.StatusCode())
-						require.NoError(t, resp.Close())
+						assert.Equal(t, http.StatusBadGateway, detail.StatusCode)
 					} else {
-						assert.Nil(t, resp)
+						assert.Zero(t, detail.StatusCode)
 					}
 					assert.ErrorIs(t, err, test.wantErr)
 					require.NotEmpty(t, logger.Errors)
@@ -303,9 +305,9 @@ func TestMiddlewareShortCircuitClosesOriginalOnce(t *testing.T) {
 					}
 				},
 			}}
-			_, attempts, err := d.do()
+			_, err = d.do()
 			require.NoError(t, err)
-			assert.Zero(t, attempts)
+			assert.Zero(t, d.attempts)
 			assert.Equal(t, 1, body.closeCount)
 			if mode == "wrapped" {
 				assert.Len(t, wrapperClosed, 1)
@@ -1038,7 +1040,7 @@ func TestSendMethodQuery(t *testing.T) {
 	}
 }
 
-func TestMethodAndPathMutationsControlDispatch(t *testing.T) {
+func TestPatchDispatchesSelectedMethodAndPath(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPatch, r.Method)
 		assert.Equal(t, "/mutated", r.URL.Path)
@@ -1047,10 +1049,7 @@ func TestMethodAndPathMutationsControlDispatch(t *testing.T) {
 	defer server.Close()
 
 	client := newTestClient(t, WithBaseURL(server.URL))
-	resp, err := client.Get("/original").
-		Method(http.MethodPatch).
-		Path("/mutated").
-		Send(t.Context())
+	resp, err := client.Patch("/mutated").Send(t.Context())
 
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode())
@@ -2464,13 +2463,26 @@ func TestRequestMiddlewareReturnsPreparationErrorWithoutDispatch(t *testing.T) {
 		transportCalls.Add(1)
 		return nil, fmt.Errorf("unexpected transport call")
 	})))
-	builder := client.Get("https://example.com")
+	source := newTrackingReadCloser("payload")
+	builder := client.RequestValue(http.MethodPost, Public("https://example.com")).Reader(source, "text/plain")
 	builder.AddMiddleware(nil)
+	builder.FormFields(42)
+	builder.Reader(source, "text/plain")
 
-	resp, err := builder.Send(t.Context())
-
+	_, previewErr := builder.Preview(t.Context())
+	_, prepareErr := builder.Prepare(t.Context(), PrepareOptions{})
+	resp, sendErr := builder.Send(t.Context())
+	stream, streamErr := builder.SendStream(t.Context())
 	assert.Nil(t, resp)
-	assert.ErrorIs(t, err, ErrInvalidConfigValue)
+	assert.Nil(t, stream)
+	for _, err := range []error{previewErr, prepareErr, sendErr, streamErr} {
+		assert.ErrorIs(t, err, ErrInvalidConfigValue)
+		assert.NotErrorIs(t, err, ErrUnsupportedFormFieldsType)
+		_, delivered := errors.AsType[*DeliveryError](err)
+		assert.False(t, delivered)
+	}
+	assert.Zero(t, source.readBytes.Load())
+	assert.False(t, source.closed.Load())
 	assert.Zero(t, transportCalls.Load())
 }
 
@@ -2810,9 +2822,7 @@ func TestMultipartLifecycleSendQuiescesSource(t *testing.T) {
 					assert.Nil(t, sendResult.response)
 					assert.ErrorIs(t, sendResult.err, test.sourceErr)
 					if errors.Is(test.sourceErr, io.ErrClosedPipe) {
-						var sourceErr *multipartLifecycleSourceError
-						assert.ErrorAs(t, sendResult.err, &sourceErr)
-						assert.Same(t, test.sourceErr, sourceErr)
+						assert.ErrorIs(t, sendResult.err, io.ErrClosedPipe)
 					}
 				}
 				readsAtReturn := source.reads.Load()
@@ -3195,17 +3205,20 @@ func TestMultipartLifecycleSendStreamFailureQuiescesSource(t *testing.T) {
 				assert.Zero(t, source.active.Load())
 				assert.Zero(t, source.closes.Load(), "the borrowed source must remain caller-owned")
 				assert.Zero(t, source.writeToCalls.Load(), "multipart copy must not bypass source-read control through WriterTo")
+				assert.Nil(t, sendResult.response)
+				detail, ok := errors.AsType[*DeliveryError](sendResult.err)
+				require.True(t, ok)
 				if test.partialResponse {
-					require.NotNil(t, sendResult.response)
-					assert.Equal(t, http.StatusBadGateway, sendResult.response.StatusCode())
+					assert.Equal(t, http.StatusBadGateway, detail.StatusCode)
+					assert.Zero(t, detail.Attempts)
 					select {
 					case <-responseClosed:
 					default:
 						t.Fatal("partial response body was not closed")
 					}
-					assert.ErrorIs(t, sendResult.response.Close(), sourceErr)
 				} else {
-					assert.Nil(t, sendResult.response)
+					assert.Zero(t, detail.StatusCode)
+					assert.Equal(t, 1, detail.Attempts)
 				}
 			})
 		})
@@ -3529,13 +3542,13 @@ func TestMultipartLifecycleHTTPProtocols(t *testing.T) {
 			require.NotNil(t, streamResult.response)
 			assert.Equal(t, protocol.wantProto, streamResult.response.Raw().Proto)
 			first := make([]byte, 1)
-			_, err := io.ReadFull(streamResult.response.Body(), first)
+			_, err := io.ReadFull(streamResult.response, first)
 			require.NoError(t, err)
 			assert.Equal(t, "A", string(first))
 			assert.Equal(t, int32(1), source.active.Load(), "the first response segment must not stop upload")
 			close(release)
 			released = true
-			responseTail, err := io.ReadAll(streamResult.response.Body())
+			responseTail, err := io.ReadAll(streamResult.response)
 			require.NoError(t, err)
 			assert.Equal(t, "B", string(responseTail))
 			assert.Equal(t, protocol.wantProto, <-serverProto)
@@ -4774,6 +4787,10 @@ func TestRetryCleanupFailureStopsRetry(t *testing.T) {
 	assert.Nil(t, resp)
 	assert.ErrorIs(t, err, readErr)
 	assert.ErrorIs(t, err, closeErr)
+	detail, ok := errors.AsType[*DeliveryError](err)
+	require.True(t, ok)
+	assert.Zero(t, detail.StatusCode)
+	assert.Equal(t, 1, detail.Attempts)
 	assert.Equal(t, int32(1), attempts.Load())
 	assert.Equal(t, int32(1), retryBody.closeCalls.Load())
 }

@@ -109,7 +109,7 @@ func TestRequestTimeoutContextOwnership(t *testing.T) {
 				if !tc.fail {
 					require.NoError(t, err)
 					assert.NoError(t, delivery.Err(), "stream context must remain live until Close")
-					_, err = io.ReadAll(response.Body())
+					_, err = io.ReadAll(response)
 					require.NoError(t, err)
 					require.NoError(t, response.Close())
 					require.NoError(t, response.Close())

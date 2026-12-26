@@ -101,9 +101,9 @@ func TestStreamHTTP2NotModifiedHasEmptyBody(t *testing.T) {
 	assert.Equal(t, etag, stream.Header().Get("ETag"))
 	assert.Equal(t, "1024", stream.Header().Get("Content-Length"))
 	assert.Equal(t, int64(1024), stream.Raw().ContentLength)
-	assert.Equal(t, stream.Body(), stream.Raw().Body)
+	assert.Same(t, stream, stream.Raw().Body)
 	var p [1]byte
-	n, err := stream.Body().Read(p[:])
+	n, err := stream.Read(p[:])
 	assert.Zero(t, n)
 	assert.ErrorIs(t, err, io.EOF)
 	for line, lineErr := range stream.Lines() {
@@ -135,7 +135,7 @@ func TestStreamHTTP2NotModifiedPreservesCloseError(t *testing.T) {
 	stream, err := client.Get("https://example.test/").Timeout(time.Second).SendStream(t.Context())
 	require.NoError(t, err)
 	var p [1]byte
-	n, err := stream.Body().Read(p[:])
+	n, err := stream.Read(p[:])
 	assert.Zero(t, n)
 	assert.ErrorIs(t, err, io.EOF)
 	assert.Zero(t, body.closes)
@@ -174,7 +174,7 @@ func TestStreamResponseRawAndAccessors(t *testing.T) {
 	assert.Positive(t, resp.Elapsed())
 	assert.Equal(t, http.StatusAccepted, resp.Raw().StatusCode)
 
-	body, err := io.ReadAll(resp.Body())
+	body, err := io.ReadAll(resp)
 	require.NoError(t, err)
 	assert.Equal(t, "hello\n", string(body))
 }
@@ -210,7 +210,7 @@ func TestStreamResponseCloseCancelsBeforeClosingBody(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		closeErr := errors.New("close failed")
 		body := &contextBoundCloseBody{done: ctx.Done(), closeErr: closeErr}
-		resp := newStreamResponse(&http.Response{Body: body}, cancel, nil, nil)
+		resp := newStreamResponse(&http.Response{Body: body}, deliveryCleanup{cancel: cancel})
 		closeDone := make(chan error, 1)
 
 		go func() {
@@ -296,7 +296,7 @@ func TestMultipartLifecycleStreamClose(t *testing.T) {
 		}
 		require.NoError(t, result.err)
 		require.NotNil(t, result.response)
-		body, err := io.ReadAll(result.response.Body())
+		body, err := io.ReadAll(result.response)
 		require.NoError(t, err)
 		assert.Equal(t, "stream response", string(body))
 		assert.Equal(t, int32(1), source.active.Load(), "reading the response to EOF must not end the multipart borrow")
@@ -304,7 +304,8 @@ func TestMultipartLifecycleStreamClose(t *testing.T) {
 		closeResults := make(chan error, 2)
 		go func() { closeResults <- result.response.Close() }()
 		synctest.Wait()
-		go func() { closeResults <- result.response.Close() }()
+		go func() { closeResults <- result.response.Raw().Body.Close() }()
+		synctest.Wait()
 		returnedBeforeRelease := false
 		var closeErr1 error
 		select {
@@ -364,4 +365,45 @@ func TestStreamResponseLinesReportsScannerError(t *testing.T) {
 		gotErr = err
 	}
 	require.Error(t, gotErr)
+}
+
+func TestDeliveredStreamSeparatesReadAndCloseFailures(t *testing.T) {
+	readErr := errors.New("stream read failed")
+	closeErr := errors.New("stream close failed")
+	body := &recordingResponseBody{data: []byte("prefix"), readErr: readErr, closeErr: closeErr}
+	calls := 0
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})))
+	stream, err := client.Get("https://example.test").
+		Retry(RetryPolicy{Max: 1}).MaxResponseBodyBytes(1).SendStream(t.Context())
+	require.NoError(t, err)
+	assert.Same(t, stream, stream.Raw().Body)
+	assert.Zero(t, body.readCount)
+	n, err := io.Copy(io.Discard, stream)
+	assert.EqualValues(t, len("prefix"), n)
+	assert.ErrorIs(t, err, readErr)
+	assert.NotErrorIs(t, err, closeErr)
+	assert.ErrorIs(t, stream.Raw().Body.Close(), closeErr)
+	assert.ErrorIs(t, stream.Close(), closeErr)
+	assert.Equal(t, 1, body.closeCount)
+	assert.Equal(t, 1, calls)
+}
+
+func TestStreamKeepsOriginalBodyAfterRawMutation(t *testing.T) {
+	body := &recordingResponseBody{data: []byte("original")}
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: body}, nil
+	})))
+	stream, err := client.Get("https://example.test").SendStream(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusServiceUnavailable, stream.StatusCode())
+	assert.Equal(t, 1, stream.Attempts())
+	stream.Raw().Body = http.NoBody
+	data, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	assert.Equal(t, "original", string(data))
+	require.NoError(t, stream.Close())
+	assert.Equal(t, 1, body.closeCount)
 }

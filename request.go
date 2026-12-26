@@ -2,7 +2,6 @@ package requests
 
 import (
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -38,113 +37,13 @@ const (
 	preparationErrorClassUnsupportedFormFieldsType
 )
 
+// Preflight URL errors come directly from the standard parser. Preserve the
+// operation and parsing cause without returning the input URL.
 func sanitizeURLDiagnosticError(err error) error {
-	_, sanitized := sanitizeErrorURLs(err)
-	return sanitized
-}
-
-func sanitizeErrorURLs(err error) (bool, error) {
-	if err == nil {
-		return false, nil
+	if parse, ok := errors.AsType[*url.Error](err); ok && parse != nil {
+		return &url.Error{Op: parse.Op, Err: parse.Err}
 	}
-
-	switch wrapped := err.(type) { //nolint:errorlint // The concrete wrappers must be cloned, not merely located.
-	case *url.Error:
-		if wrapped == nil {
-			return false, err
-		}
-		clone := *wrapped
-		clone.URL = sanitizeDiagnosticURL(wrapped.URL)
-		_, clone.Err = sanitizeErrorURLs(wrapped.Err)
-		return true, &clone
-	case *net.OpError:
-		if wrapped == nil {
-			return false, err
-		}
-		changed, cause := sanitizeErrorURLs(wrapped.Err)
-		if !changed {
-			return false, err
-		}
-		clone := *wrapped
-		clone.Err = cause
-		return true, &clone
-	case interface{ Unwrap() []error }:
-		causes := wrapped.Unwrap()
-		sanitized := make([]error, len(causes))
-		for i, cause := range causes {
-			changed, child := sanitizeErrorURLs(cause)
-			sanitized[i] = child
-			if changed {
-				for j := i + 1; j < len(causes); j++ {
-					_, sanitized[j] = sanitizeErrorURLs(causes[j])
-				}
-				return true, errors.Join(sanitized...)
-			}
-		}
-		return false, err
-	case interface{ Unwrap() error }:
-		cause := wrapped.Unwrap()
-		changed, sanitized := sanitizeErrorURLs(cause)
-		if !changed {
-			return false, err
-		}
-		diagnosticErr := &sanitizedDiagnosticError{err: sanitized, original: err}
-		if netErr, ok := err.(net.Error); ok { //nolint:errorlint // Preserve Timeout only when this outer wrapper implements net.Error; errors.As would promote a nested cause.
-			return true, &sanitizedDiagnosticNetError{sanitizedDiagnosticError: diagnosticErr, original: netErr}
-		}
-		if _, ok := err.(isError); ok {
-			return true, diagnosticErr
-		}
-		return true, sanitized
-	default:
-		return false, err
-	}
-}
-
-type sanitizedDiagnosticError struct {
-	err      error
-	original error
-}
-
-type isError interface {
-	Is(error) bool
-}
-
-func (e *sanitizedDiagnosticError) Error() string {
-	return e.err.Error()
-}
-
-func (e *sanitizedDiagnosticError) Unwrap() error {
-	return e.err
-}
-
-func (e *sanitizedDiagnosticError) Is(target error) bool {
-	original, ok := e.original.(isError)
-	return ok && original.Is(target)
-}
-
-type sanitizedDiagnosticNetError struct {
-	*sanitizedDiagnosticError
-	original net.Error
-}
-
-func (e *sanitizedDiagnosticNetError) Timeout() bool {
-	return e.original.Timeout()
-}
-
-func sanitizeDiagnosticURL(rawURL string) string {
-	parsedURL, err := url.Parse(rawURL)
-	if err != nil {
-		return "<redacted>"
-	}
-
-	clone := parsedURL.Clone()
-	clone.User = nil
-	clone.RawQuery = ""
-	clone.ForceQuery = false
-	clone.Fragment = ""
-	clone.RawFragment = ""
-	return clone.String()
+	return err
 }
 
 // AddMiddleware adds a middleware to the request.
@@ -161,25 +60,6 @@ func (b *RequestBuilder) setPreparationError(err error, class preparationErrorCl
 		b.preparationErr = err
 		b.preparationErrClass = class
 	}
-}
-
-// Method sets the HTTP method for the request.
-func (b *RequestBuilder) Method(method string) *RequestBuilder {
-	b.method = method
-	return b
-}
-
-// Path sets the URL path for the request.
-func (b *RequestBuilder) Path(path string) *RequestBuilder {
-	b.target.setPath(privateValue(path))
-	return b
-}
-
-// PathValue replaces the complete request path with a disclosure-tagged value.
-// The path is still resolved and escaped by the same delivery resolver.
-func (b *RequestBuilder) PathValue(path Value) *RequestBuilder {
-	b.target.setPath(path)
-	return b
 }
 
 // PathParams sets multiple path params fields and their values at one go in the RequestBuilder instance.

@@ -426,7 +426,7 @@ func TestPublicSendTransportErrorClassification(t *testing.T) {
 			if len(test.sensitiveMarkers) > 0 {
 				var urlErr *url.Error
 				require.True(t, errors.As(err, &urlErr))
-				assert.Contains(t, urlErr.URL, "example.com/resource")
+				assert.Empty(t, urlErr.URL)
 				for _, marker := range test.sensitiveMarkers {
 					assert.NotContains(t, err.Error(), marker)
 					assert.NotContains(t, urlErr.URL, marker)
@@ -434,4 +434,69 @@ func TestPublicSendTransportErrorClassification(t *testing.T) {
 			}
 		})
 	}
+}
+
+type sensitiveDeliveryCause string
+
+func (e sensitiveDeliveryCause) Error() string { return string(e) }
+
+type cyclicDeliveryCause struct{}
+
+func (e *cyclicDeliveryCause) Error() string { return "private-cycle" }
+func (e *cyclicDeliveryCause) Unwrap() error { return e }
+
+func TestDeliveryErrorRedactsAllDiagnosticNodes(t *testing.T) {
+	const marker = "private-marker"
+	cause := sensitiveDeliveryCause(marker)
+	logger := &mockLogger{}
+	client := newTestClient(t, WithLogger(logger), WithMiddleware(func(MiddlewareHandlerFunc) MiddlewareHandlerFunc {
+		return func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Header:     http.Header{"Set-Cookie": {marker}},
+				Body:       http.NoBody,
+				Request:    req,
+			}, errors.Join(&url.Error{
+				Op: marker, URL: req.URL.String(),
+				Err: &net.OpError{Op: marker, Net: marker, Err: fmt.Errorf("%s: %w", marker, cause)},
+			}, context.Canceled)
+		}
+	}))
+	resp, err := client.Get("https://example.test/" + marker).Send(t.Context())
+	assert.Nil(t, resp)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, cause)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.True(t, IsConnectionError(err))
+	assert.NotContains(t, fmt.Sprint(logger.Errors), marker)
+
+	var check func(error)
+	check = func(node error) {
+		if node == nil {
+			return
+		}
+		assert.NotContains(t, fmt.Sprintf("%v %+v %#v", node, node, node), marker)
+		if joined, ok := node.(interface{ Unwrap() []error }); ok {
+			for _, child := range joined.Unwrap() {
+				check(child)
+			}
+			return
+		}
+		check(errors.Unwrap(node))
+	}
+	check(err)
+}
+
+func TestDeliveryErrorStopsAtCyclicMiddlewareCause(t *testing.T) {
+	cause := &cyclicDeliveryCause{}
+	client := newTestClient(t, WithMiddleware(func(MiddlewareHandlerFunc) MiddlewareHandlerFunc {
+		return func(*http.Request) (*http.Response, error) {
+			return nil, cause
+		}
+	}))
+	resp, err := client.Get("https://example.test").SendStream(t.Context())
+	assert.Nil(t, resp)
+	assert.ErrorIs(t, err, cause)
+	assert.NotErrorIs(t, err, context.Canceled)
+	assert.NotContains(t, errors.Unwrap(err).Error(), "private-cycle")
 }

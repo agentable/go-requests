@@ -23,18 +23,20 @@ decide whether to deliver and how to consume the result.
 | Owner | Role |
 | --- | --- |
 | `Client` | Validated shared configuration, including codecs and transport policy |
-| `RequestBuilder` | Mutable one-request method, path, metadata, body and delivery overrides |
+| `RequestBuilder` | Fixed method and path template with mutable parameters, metadata, body and delivery overrides |
 | `RequestPreview` | Detached structure and policy-filtered metadata |
 | `RequestPreparation` | Detached sanitized values and budgeted, explicitly approved body bytes |
 | `Response` | Buffered result whose transport body the library has closed |
-| `StreamResponse` | Unbuffered result whose successful body the caller closes |
+| `StreamResponse` | Caller-owned `io.ReadCloser` returned on success |
+| `DeliveryError` | Status, attempt count, elapsed time and safe causes after a failed delivery |
 
-Construct with `New`, then create a builder with `Request(method, path)` or a
-verb helper. Choose `Preview` for structure or `Prepare` for approved values
-before deciding whether to deliver. Call `Send` or `SendStream` separately to
+Construct with `New`, then create a builder with `Request(method, path)`,
+`RequestValue(method, path)` or a verb helper. Choose `Preview` for structure
+or `Prepare` for approved values before deciding whether to deliver. Call `Send` or `SendStream` separately to
 start delivery. Each exit reads a snapshot of client settings, and a delivery
 attempt resolves path, query, body, and metadata before entering its middleware
-and transport. [Caller examples](../README.md)
+and transport. Both delivery methods return a nil response on failure.
+[Caller examples](../README.md)
 
 ## Architecture
 

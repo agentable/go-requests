@@ -3,7 +3,8 @@
 ## Construction and body language
 
 `New(opts...)` and `Client.Clone(opts...)` validate options during construction.
-Verb helpers and `Request(method, path)` use the same builder construction.
+Verb helpers and `Request(method, path)` pass private templates to
+`RequestValue(method, path)`. The method and template are fixed at construction.
 The method-first form follows standard HTTP call sites. Client-level options
 belong to construction and cloning, while delivery overrides belong to each
 builder. [Client API](20-client-api-specs.md) · [Builder API](21-request-builder.md)
@@ -25,7 +26,8 @@ error classifications. [Request builder](21-request-builder.md)
 
 Select buffered ownership with `Send` and streaming ownership with
 `SendStream`. Buffered helpers give callers copies of bytes and headers.
-Streaming helpers operate on the open response until the caller closes it.
+A stream implements `io.ReadCloser` and shares its close operation with
+`Raw().Body`. A failed send returns a nil response.
 Use one `RetryPolicy` for retry count, backoff, condition, and Retry-After
 behavior. A request policy takes precedence over the client policy.
 [Buffered response](22-response-api-specs.md) · [Streaming](23-streaming-api-specs.md) · [Retrying](41-delivery.md)

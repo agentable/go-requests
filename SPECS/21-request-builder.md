@@ -1,10 +1,19 @@
 # Building and inspecting requests
 
-Create a builder with `Client.Request(method, path)` or a verb helper
-(`Get`, `Post`, `Delete`, `Put`, `Patch`, `Options`, `Head`, `Connect`, `Trace`).
-Use `Request` for arbitrary methods. An empty method resolves to `GET`.
+Choose the HTTP method and path template when creating the builder.
 
-A builder is mutable, reusable, and single-owner. Each exit snapshots client
+```go
+func (c *Client) Request(method, path string) *RequestBuilder
+func (c *Client) RequestValue(method string, path Value) *RequestBuilder
+```
+
+`Request` and the verb helpers (`Get`, `Post`, `Delete`, `Put`, `Patch`,
+`Options`, `Head`, `Connect`, `Trace`) keep the template private.
+`RequestValue` accepts an explicitly approved template through `Public`.
+An empty method resolves to `GET`. To change the method or template, create
+another builder. Parameters, metadata, bodies and policy remain mutable.
+
+A builder is reusable and single-owner. Each exit snapshots client
 settings, library-owned values, and container structure. Later changes to
 client settings leave the in-flight snapshot intact. Callers serialize builder
 mutations with exits and keep borrowed inputs, including typed values, encoders,
@@ -15,7 +24,7 @@ auth methods, multipart containers, and parts, stable during each exit.
 | `Preview(ctx)` | Detached `*RequestPreview` with structural facts |
 | `Prepare(ctx, PrepareOptions{MaxPreparedBodyBytes: n})` | Detached `*RequestPreparation` with approved data within the retained-body budget |
 | `Send(ctx)` | Delivered `*Response` with a complete buffered body |
-| `SendStream(ctx)` | Delivered `*StreamResponse` whose body and cleanup belong to the caller |
+| `SendStream(ctx)` | Delivered `*StreamResponse` that the caller reads and closes |
 
 The exits share resolved request facts. Inspection leaves the builder usable and
 requires no cleanup. A subsequent send takes a fresh snapshot, including any
@@ -23,8 +32,11 @@ then-current typed inputs and configured encoder state.
 
 ## Path and query construction
 
-`Path` replaces the selected path. `PathParam` and `PathParams` replace named
-entries used for `{name}` substitutions, encoded with `url.PathEscape`.
+`PathParam`, `PathParams` and `PathParamValue` replace named entries used for
+`{name}` substitutions. The resolver applies `url.PathEscape` once per value.
+For a public template `/posts/{id}` and approved parameter `a/b`, preparation
+shows `/posts/a%2Fb` when no private base path contributes. Changing `id` to
+`b` before sending yields `/posts/b` without changing the earlier snapshot.
 `DelPathParam` removes named entries. `Query`, `Queries`, and `QueriesStruct`
 append values, and `DelQuery` removes named entries.
 
@@ -156,7 +168,6 @@ facts while using the same delivery rules as their legacy counterparts.
 
 | RequestBuilder method | Mutation |
 | --- | --- |
-| `PathValue(Value)` | Replace the complete selected path |
 | `PathParamValue(name, Value)` | Replace the named path parameter with the same escaping as `PathParam` |
 | `QueryValue(name, Value)`, `CookieValue(name, Value)`, `FormFieldValue(name, Value)` | Append one occurrence per call |
 | `HeaderValue(name, Value)`, `AddHeaderValue(name, Value)` | Replace or append request-local header values, respectively |
@@ -294,8 +305,8 @@ bodyless standard request. Invalid preflight leaves caller sources unopened
 and unclosed. Delivery then derives the timeout context, materializes the body,
 applies metadata and auth, and runs middleware and transport with the effective
 retry and redirect policy. `AddMiddleware` mutates in place without a fluent
-return value. URL preflight and terminal transport diagnostics withhold userinfo,
-query values, and fragments while preserving delivery error classification.
+return value. Both sends return a nil response on error. Once delivery starts,
+`DeliveryError` exposes safe causes and numeric facts without headers or URLs.
 [Middleware](40-middleware-architecture-specs.md) · [Delivery](41-delivery.md)
 
 `MaxResponseBodyBytes(n)` caps the final response buffered by `Send` after
@@ -308,8 +319,8 @@ leaves reads to its caller and bypasses the buffering limit.
 access to raw sources and borrowed multipart parts. A non-EOF multipart source
 error remains visible and prevents buffered response success. Successful
 `SendStream` can return before cleanup completes. Keep borrowed parts open
-until `StreamResponse.Close()` returns, even if response reads have reached EOF
-or the raw response body has been closed. Cancellation stops the library pipe.
+until `StreamResponse.Close()` returns, even after EOF. Closing `Raw().Body`
+runs that same operation. Cancellation stops the library pipe.
 A blocked source read can delay cleanup beyond the deadline, so a caller-owned
 blocking source requires a way to unblock it.
 [Cancellation and cleanup](41-delivery.md#cancellation-and-cleanup)

@@ -51,8 +51,9 @@ implementations only provide the four emission methods.
   `Request.Write`, `Request.WriteProxy`, `Request.AddCookie`, or another
   standard-library request serialization path. It returns a detached,
   policy-filtered result; it is not a wire dump.
-- URL-bearing construction, preflight, and transport diagnostics omit URL
-  userinfo, query values, and fragments.
+- Construction and preflight URL diagnostics omit userinfo, query values and
+  fragments. A failed delivery logs fixed text and numeric delivery facts
+  without request or response URLs, headers, payloads or arbitrary error text.
 
 ## Forbidden
 

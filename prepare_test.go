@@ -218,13 +218,13 @@ func TestRequestPreparationClientAuthBoundary(t *testing.T) {
 func TestRequestPreparationPathTaintAndUnsafeParameter(t *testing.T) {
 	rootClient, err := New(WithBaseURL("https://example.test/"))
 	require.NoError(t, err)
-	rootPreparation, err := rootClient.Get("/public").PathValue(Public("/public")).Prepare(t.Context(), PrepareOptions{})
+	rootPreparation, err := rootClient.RequestValue(http.MethodGet, Public("/public")).Prepare(t.Context(), PrepareOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, PreparedValuePresent, rootPreparation.Target().Path().State())
 
 	privateBase, err := New(WithBaseURL("https://example.test/private"))
 	require.NoError(t, err)
-	privatePreparation, err := privateBase.Get("/public").PathValue(Public("/public")).Prepare(t.Context(), PrepareOptions{})
+	privatePreparation, err := privateBase.RequestValue(http.MethodGet, Public("/public")).Prepare(t.Context(), PrepareOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, PreparedValueRedacted, privatePreparation.Target().Path().State())
 
@@ -250,23 +250,20 @@ func TestRequestPreparationPublicPathParamProjection(t *testing.T) {
 	client, err := New(WithBaseURL("https://example.test/"))
 	require.NoError(t, err)
 
-	public, err := client.Get("/items/{id}").
-		PathValue(Public("/items/{id}")).
+	public, err := client.RequestValue(http.MethodGet, Public("/items/{id}")).
 		PathParamValue("id", Public("a/b")).
 		Prepare(t.Context(), PrepareOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, PreparedValuePresent, public.Target().Path().State())
 	assert.Equal(t, "/items/a%2Fb", public.Target().Path().Value())
 
-	private, err := client.Get("/items/{id}").
-		PathValue(Public("/items/{id}")).
+	private, err := client.RequestValue(http.MethodGet, Public("/items/{id}")).
 		PathParam("id", "private").
 		Prepare(t.Context(), PrepareOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, PreparedValueRedacted, private.Target().Path().State())
 
-	publicEmpty, err := client.Get("/items/{id}").
-		PathValue(Public("/items/{id}")).
+	publicEmpty, err := client.RequestValue(http.MethodGet, Public("/items/{id}")).
 		PathParamValue("id", Public("")).
 		Prepare(t.Context(), PrepareOptions{})
 	require.NoError(t, err)
@@ -281,15 +278,13 @@ func TestRequestPreparationPublicPathParamProjection(t *testing.T) {
 
 	privateBaseClient, err := New(WithBaseURL("https://example.test/private"))
 	require.NoError(t, err)
-	privateBase, err := privateBaseClient.Get("/items/{id}").
-		PathValue(Public("/items/{id}")).
+	privateBase, err := privateBaseClient.RequestValue(http.MethodGet, Public("/items/{id}")).
 		PathParamValue("id", Public("public")).
 		Prepare(t.Context(), PrepareOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, PreparedValueRedacted, privateBase.Target().Path().State())
 
-	abs, err := privateBaseClient.Get("https://other.example/items/{id}").
-		PathValue(Public("https://other.example/items/{id}")).
+	abs, err := privateBaseClient.RequestValue(http.MethodGet, Public("https://other.example/items/{id}")).
 		PathParamValue("id", Public("public")).
 		Prepare(t.Context(), PrepareOptions{})
 	require.NoError(t, err)
@@ -408,7 +403,7 @@ func TestRequestPreparationPathProjectionChecksContext(t *testing.T) {
 		params[name] = "private"
 	}
 
-	builder := newTestClient(t).Get(path.String()).PathValue(Public(path.String())).PathParams(params)
+	builder := newTestClient(t).RequestValue(http.MethodGet, Public(path.String())).PathParams(params)
 	facts, err := builder.compilePlan()
 	require.NoError(t, err)
 	for i := range facts.pathTrace.params {
@@ -728,8 +723,7 @@ func parityBuilder(client *Client) *RequestBuilder {
 		Set(":authority", []string{"private-ordered-authority"}).
 		Set("X-Ordered", []string{"private-ordered-value"})
 
-	return client.Post("https://example.test/items").
-		PathValue(Public("/items")).
+	return client.RequestValue(http.MethodPost, Public("/items")).
 		Query("private", "private-query").
 		QueryValue("public", Public("public-query")).
 		Header("X-Private", "private-header").

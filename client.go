@@ -431,11 +431,19 @@ func (c *Client) Trace(path string) *RequestBuilder {
 	return c.Request(http.MethodTrace, path)
 }
 
-// Request creates a builder for method and path without starting delivery.
+// Request creates a builder with a fixed method and a private path template.
+// An empty method selects GET. An empty path keeps the base URL path.
 func (c *Client) Request(method, path string) *RequestBuilder {
+	return c.RequestValue(method, privateValue(path))
+}
+
+// RequestValue creates a builder with a fixed method and path template.
+// Use [Public] to approve the template for [RequestBuilder.Prepare]. Each
+// path parameter needs separate approval through [RequestBuilder.PathParamValue].
+func (c *Client) RequestValue(method string, path Value) *RequestBuilder {
 	return &RequestBuilder{
 		client: c,
 		method: method,
-		target: newRequestTarget(path),
+		target: requestTarget{path: path},
 	}
 }

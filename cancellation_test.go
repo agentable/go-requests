@@ -117,7 +117,7 @@ func TestCancelDuringResponseBody(t *testing.T) {
 }
 
 // TestCancelDuringRetryBackoff covers cancellation while the retry loop is
-// sleeping between attempts. The loop must wake immediately, return ctx.Err(),
+// sleeping between attempts. The loop must wake immediately, preserve ctx.Err(),
 // and not perform another attempt.
 func TestCancelDuringRetryBackoff(t *testing.T) {
 	t.Parallel()
@@ -151,6 +151,10 @@ func TestCancelDuringRetryBackoff(t *testing.T) {
 
 	require.Error(t, err)
 	assert.True(t, IsCanceled(err), "expected IsCanceled, got %v", err)
+	detail, ok := errors.AsType[*DeliveryError](err)
+	require.True(t, ok)
+	assert.Zero(t, detail.StatusCode)
+	assert.Equal(t, 1, detail.Attempts)
 	assert.Less(t, elapsed, 1500*time.Millisecond, "cancel must wake the backoff sleep promptly")
 
 	mu.Lock()

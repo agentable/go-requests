@@ -297,7 +297,7 @@ func TestRedirectPolicies(t *testing.T) {
 		_, err := client.Get(ts.URL + "/redirect-1").Send(context.Background())
 
 		assert.Error(t, err, "Expected to receive redirection limit error")
-		assert.EqualError(t, err, "Get \"/redirect-2\": stopped after 1 redirects: too many redirects")
+		assert.ErrorIs(t, err, ErrTooManyRedirects)
 	})
 
 	t.Run("HostRedirectPolicy", func(t *testing.T) {
@@ -318,7 +318,7 @@ func TestRedirectPolicies(t *testing.T) {
 		_, err := client.Get(ts.URL + "/redirect-1").Send(context.Background())
 
 		assert.Error(t, err, "Expected domain restriction error")
-		assert.EqualError(t, err, "Get \"/redirect-2\": redirect not allowed", "Expected domain not allowed error")
+		assert.ErrorIs(t, err, ErrRedirectNotAllowed)
 	})
 }
 

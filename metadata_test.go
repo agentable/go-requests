@@ -24,7 +24,7 @@ func TestTaggedMetadataLegacyAndOwnerOccurrences(t *testing.T) {
 	assert.False(t, findRequestOccurrence(builder.metadata.headers, "X-Legacy").value.isPublic())
 	assert.False(t, findCookieOccurrence(builder.metadata.cookies, "legacy-cookie").value.isPublic())
 
-	builder.PathValue(Public("/items/public-id")).
+	builder = newTestClient(t).RequestValue(http.MethodGet, Public("/items/public-id")).
 		QueryValue("owner-query", Public("owner-value")).
 		HeaderValue("X-Owner", Public("owner-header")).
 		AddHeaderValue("X-Owner", Public("owner-header-2")).
@@ -156,9 +156,9 @@ func TestTaggedMetadataSnapshotIsDetached(t *testing.T) {
 	assert.False(t, builder.metadata.cookies[0].value.isPublic())
 }
 
-func TestTaggedMetadataPathValueDoesNotChangeResolverSemantics(t *testing.T) {
+func TestRequestValuePreservesResolverSemantics(t *testing.T) {
 	builder := newTestClient(t, WithBaseURL("https://example.com/api?base=one")).
-		Get("/items/{id}?request=two").
+		RequestValue(http.MethodGet, Public("/items/{id}?request=two")).
 		PathParam("id", "a/b").
 		Query("builder", "three")
 
@@ -172,8 +172,8 @@ func TestTaggedMetadataPathValueDoesNotChangeResolverSemantics(t *testing.T) {
 		"builder": {"three"},
 	}, resolved.Query())
 
-	builder.PathValue(Public("/public/items")).PathParam("unused", "secret")
-	assert.Equal(t, "/public/items", builder.target.resolvedPath())
+	builder.PathParam("unused", "secret")
+	assert.Equal(t, "/items/a%2Fb?request=two", builder.target.resolvedPath())
 }
 
 func TestCredentialRequestHeadersRemainPrivateCandidates(t *testing.T) {

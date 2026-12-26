@@ -1,94 +1,90 @@
-# go-requests agent guide
+# Working on go-requests
 
-`github.com/agentable/go-requests` is a fluent HTTP client over `net/http`.
-Use Go 1.27.5 exactly across the root, `browser`, `fingerprint`, and `http3`
-modules. [Consumer examples](README.md)
+Follow a request from a reusable `Client` through its `RequestBuilder` to
+inspection or delivery. Start with the [consumer examples](README.md)
+and [request lifecycle](SPECS/00-overview.md).
 
-## Commands
+## Run checks
 
-Run from the repository root.
+Use Go 1.27.5 across the root, `browser`, `fingerprint`, and `http3` modules.
+Run commands from the repository root.
 
-```bash
-task deps:update
-task test
-task lint
-task verify:all
-GOWORK=off task verify:all
-GOWORK=off task test:published
-```
-
-Use the workspace gate for changes to local root and extension source. Use the
-workspace-disabled gates to verify the released graph. Extension manifests pin
-the coordinated root version without local replacements. Follow the published
-checksum and atomic push sequence for a new version. [Release procedure](RELEASE.md)
-
-## Architecture
-
-| Boundary | Owner |
+| Scope | Command |
 | --- | --- |
-| Shared settings, request snapshots, standard transport | `client.go`, `client_option.go`, `transport.go`, `tls.go` |
-| Builder state, ordered metadata, body selection | `request.go`, `metadata.go`, `ordered_headers.go`, `body.go` |
-| Structural and disclosure-aware inspection | `plan.go`, `preview.go`, `prepare.go`, `disclosure.go` |
-| Delivery, replay, and response ownership | `delivery.go`, `retry.go`, `response.go`, `stream.go` |
-| Optional browser profiles, uTLS handshakes, and QUIC | `browser/`, `fingerprint/`, `http3/` |
+| Buffered response limits | `go test -run '^TestBufferedResponseBodyLimit$' .` |
+| Root race tests and lint | `task test` and `task lint` |
+| Root and extensions together | `task verify:all` |
+| Standalone module checks | `GOWORK=off task verify:all` |
+| Extension tests with the published root pin | `GOWORK=off task test:published` |
+| Dependency upgrades | `task deps:update` |
 
-## Agent workflow
+Check `go env GOWORK` before testing shared changes. The local `go.work` is
+ignored by Git. It must include all four modules to exercise local changes
+together. With `GOWORK=off` the extensions use the root version in their
+manifests. Keep local replacements out of those manifests.
 
-1. Choose the [request lifecycle contract](SPECS/00-overview.md) for the affected exit. Trace its exported method through request construction and the nearest caller or behavior test.
-2. Use matching local reference code for design evidence. Check Resty for
-   client and middleware patterns, Lathe for no-send projections,
-   `req` for ordered header behavior, and `go-retryablehttp` for retry loops.
-3. Implement in the owning layer and preserve unrelated canonical changes.
-4. Reproduce regressions through the public request path with local HTTP or
-   protocol servers. Verify the affected modes, then run the complete gate.
+`task test:all` runs `go mod tidy` in every module. `task verify:all` also
+formats sources. Check the diff before and after these commands.
 
-## SPECS index
+## Trace a change
 
-| Contract | Authority |
+1. Check `git status --short` and preserve unrelated work. Read the affected
+   contract, exported method, and nearest caller or test.
+2. Reproduce the behavior through the public request API with a local HTTP or
+   protocol server. Include cancellation, retries, redirects, and cleanup
+   where they affect the result.
+3. For implementation patterns, consult the relevant projects in `.references/`.
+   Use `resty` for client and middleware design, `lathe` for inspection,
+   `req` for ordered headers, and `go-retryablehttp` for retry loops.
+4. Change the smallest owning layer. Verify the affected request paths, then
+   run the full checks. Update runnable examples when public behavior changes.
+
+## Find the owner
+
+| Contract | Files |
 | --- | --- |
-| Consumer outcomes, module boundaries, and lifecycle | [Overview](SPECS/00-overview.md) |
-| Validated construction, TLS, proxy, and redirects | [Client](SPECS/20-client-api-specs.md) |
-| Builder, disclosure, body selection, and request exits | [Request builder](SPECS/21-request-builder.md) |
-| Buffered and streaming ownership | [Response](SPECS/22-response-api-specs.md) · [Streaming](SPECS/23-streaming-api-specs.md) |
-| Logging, profiles, and defaults | [Logging](SPECS/24-logging-api-specs.md) · [Profiles](SPECS/25-profile-api-specs.md) · [Defaults](SPECS/30-defaults.md) |
-| Shared design decisions and escape hatches | [Public surface](SPECS/31-public-surface-decisions.md) |
-| Middleware, retry, cancellation, and cleanup | [Middleware](SPECS/40-middleware-architecture-specs.md) · [Delivery](SPECS/41-delivery.md) |
+| [Client, TLS, proxy and redirects](SPECS/20-client-api-specs.md) · [Defaults](SPECS/30-defaults.md) | `client.go`, `client_option.go`, `transport.go`, `tls.go`, `proxy.go`, `redirect.go` |
+| [Request building and inspection](SPECS/21-request-builder.md) | `request.go`, `metadata.go`, `ordered_headers.go`, `body.go`, `plan.go`, `preview.go`, `prepare.go`, `disclosure.go` |
+| [Middleware](SPECS/40-middleware-architecture-specs.md) · [Retries and cancellation](SPECS/41-delivery.md) | `middleware.go`, `delivery.go`, `retry.go` |
+| [Buffered responses](SPECS/22-response-api-specs.md) · [Streams](SPECS/23-streaming-api-specs.md) | `response.go`, `stream_response.go`, `stream.go` |
+| [Logging](SPECS/24-logging-api-specs.md) · [Profiles](SPECS/25-profile-api-specs.md) · [Integration](SPECS/31-public-surface-decisions.md) | `logger.go`, `profile.go`, `adapter.go`, `browser/`, `fingerprint/`, `http3/` |
 
-## Coding rules
+## Keep the lifecycle explicit
 
-- Keep reusable policy on `Client` and one-shot state on `RequestBuilder`.
-  Route arbitrary methods through `Request(method, path)`.
-- Share static request facts across exits. Keep inspection non-consuming and
-  reserve body materialization, middleware, auth execution, and transport for delivery.
-- Keep disclosure owner-approved, detached, and bounded at retained body bytes.
-  Preserve header and form occurrences alongside ordered intent.
-- Give the builder one selected body. Borrow encoder readers and multipart
-  parts without assuming close ownership. Keep delivery replay in its body owner.
-- Close buffered response bodies in the library. Give callers successful
-  stream bodies and preserve late cleanup errors on stream closure.
-- Apply managed TLS to standard transports and carry forward the effective
-  first-hop dialer, timeout, and TLS settings when cloning.
-- Keep uTLS, QUIC, and their dependency costs in optional modules.
-- Return classified, wrapped errors and use safe inspection diagnostics.
-- Use behavior tests for request, transport, and cleanup guarantees. Keep
-  specification prose in documents and executable assertions in tests.
+- Put reusable defaults on `Client` and per-request state on a single-owner
+  builder. Route arbitrary methods through `Request(method, path)`.
+- Share static request facts. Keep `Preview` and `Prepare` detached and
+  non-consuming. Reserve body materialization, auth, middleware, and transport
+  for delivery.
+- Require explicit approval for disclosing values. Bound retained body bytes
+  and preserve header and form occurrences alongside ordering preferences.
+- Select one body. Keep replay with its source. Borrow encoder readers and
+  multipart parts. Honor the close contract of raw `io.ReadCloser` sources.
+- Close buffered bodies in the library. Transfer a successful stream to the
+  caller and report late cleanup errors from `StreamResponse.Close`.
+- Apply managed TLS to standard transports. Preserve the effective first-hop
+  dialer, timeouts, and TLS settings when cloning. Keep uTLS and QUIC optional.
+- Wrap causes with `%w` and preserve error classification. Keep credentials,
+  URL userinfo, headers, cookies, bodies, and personal data out of diagnostics.
+- Reuse `net/http` and existing helpers. Test observable behavior. Avoid code
+  or checks whose only purpose is to repeat specification prose.
 
-## Dependency issue reporting
+## Dependency defects
 
-Record a dependency defect in `reports/<dependency-name>.md` with the version,
-trigger, expected and actual behavior, relevant errors, and a possible
-workaround. Continue independent work and route the defect to its maintainer.
+Report the dependency and version, trigger, expected and actual behavior,
+sanitized errors, and possible remedy in `reports/<dependency-name>.md`.
+Route the defect to its maintainer and continue independent work. Avoid
+reimplementing the dependency locally.
 
-## Skills
+## Releases
 
-Use the matching skill under [`.agents/skills/`](.agents/skills/).
+Follow the [coordinated release procedure](RELEASE.md) for pinning, checksum
+verification, the atomic push, and published checks. Once a pin refers to an
+unpublished root, defer tidy and standalone checks until publication.
 
-| Skill | Use |
-| --- | --- |
-| [agent-md-writing](.agents/skills/agent-md-writing/) | Maintain this guide |
-| [readme-writing](.agents/skills/readme-writing/) | Document consumer workflows |
-| [spec-writing](.agents/skills/spec-writing/) | Maintain durable contracts |
-| [dependency-selecting](.agents/skills/dependency-selecting/) | Evaluate dependency ownership and cost |
-| [golangci-linting](.agents/skills/golangci-linting/) | Diagnose lint failures |
-| [committing](.agents/skills/committing/) | Review and stage scoped changes |
-| [releasing](.agents/skills/releasing/) | Publish coordinated module versions |
+## Local skills
+
+See [available skills](.agents/skills/). Use `agent-md-writing` for this
+guide, `readme-writing` for consumer usage, `spec-writing` for contracts,
+`dependency-selecting` for dependency choices, `golangci-linting` for lint,
+`committing` for scoped commits, and `releasing` for coordinated publication.
