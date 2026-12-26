@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/valyala/bytebufferpool"
 )
 
 // Response represents an HTTP response.
@@ -76,8 +78,18 @@ func (r *Response) bufferBody(maxBodyBytes int64, requestMethod string) error {
 		}
 	}
 
-	buf := getBuffer()
-	defer putBuffer(buf)
+	// Treat Content-Length as a bounded allocation hint, never a read limit.
+	const maxPreallocate = 1 << 20
+	size := r.rawResponse.ContentLength
+	owned := requestMethod != http.MethodHead && size > 0 && size <= maxPreallocate
+	var buf *bytebufferpool.ByteBuffer
+	if owned {
+		// Leave room to read EOF without doubling the buffer when it fills.
+		buf = &bytebufferpool.ByteBuffer{B: make([]byte, 0, size+1)}
+	} else {
+		buf = getBuffer()
+		defer putBuffer(buf)
+	}
 	body := io.Reader(r.rawResponse.Body)
 	if maxBodyBytes > 0 {
 		body = io.LimitReader(body, maxBodyBytes)
@@ -99,10 +111,12 @@ func (r *Response) bufferBody(maxBodyBytes int64, requestMethod string) error {
 		}
 	}
 
-	// Copy data before returning buffer to pool to prevent data race.
-	// Without this, concurrent goroutines could get the same pooled buffer,
-	// causing one goroutine's response data to be overwritten by another.
-	r.body = bytes.Clone(buf.B)
+	if owned && readBytes == size {
+		r.body = buf.B
+	} else {
+		// Detach pooled storage and avoid retaining an overstated allocation.
+		r.body = bytes.Clone(buf.B)
+	}
 	r.rawResponse.Body = io.NopCloser(bytes.NewReader(r.body))
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1322,6 +1324,25 @@ func TestBufferedTruncatedResponsePreservesUnexpectedEOF(t *testing.T) {
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }
 
+func TestBufferedResponsePreservesErrorWithLastBytes(t *testing.T) {
+	readErr := errors.New("final read failed")
+	body := &recordingResponseBody{data: []byte("exact"), readErr: readErr}
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			ContentLength: 5,
+			Body:          io.NopCloser(iotest.DataErrReader(body)),
+			Request:       req,
+		}, nil
+	})))
+
+	resp, err := client.Get("https://example.test/").Send(t.Context())
+
+	assert.Nil(t, resp)
+	assert.ErrorIs(t, err, ErrResponseReadFailed)
+	assert.ErrorIs(t, err, readErr)
+}
+
 func TestBufferedResponseBodyLimit(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -1358,6 +1379,35 @@ func TestBufferedResponseBodyLimit(t *testing.T) {
 			payload:       "four",
 			contentLength: -1,
 			wantReadBytes: 4,
+		},
+		{
+			name:          "understated length within limit",
+			limitBytes:    8,
+			payload:       "actual",
+			contentLength: 2,
+			wantReadBytes: 6,
+		},
+		{
+			name:          "understated length exceeds limit",
+			limitBytes:    4,
+			payload:       "actual",
+			contentLength: 2,
+			wantErr:       true,
+			wantObserved:  5,
+			wantReadBytes: 5,
+		},
+		{
+			name:          "custom body ends before declared length",
+			payload:       "short",
+			contentLength: 64,
+			wantReadBytes: 5,
+		},
+		{
+			name:          "maximum length and limit with small body",
+			limitBytes:    math.MaxInt64,
+			payload:       "small",
+			contentLength: math.MaxInt64,
+			wantReadBytes: 5,
 		},
 		{
 			name:          "declared oversize",

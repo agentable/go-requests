@@ -73,26 +73,28 @@ func (b *RequestBuilder) compilePlan() (*requestPlan, error) {
 	if b == nil || b.client == nil {
 		return nil, fmt.Errorf("%w: request plan client", ErrInvalidConfigValue)
 	}
-	return b.compilePlanFrom(b.client.snapshot())
+	plan, _, err := b.compilePlanFrom(b.client.snapshot())
+	return plan, err
 }
 
-// compilePlanFrom uses the client snapshot
-// already captured by the caller, keeping each exit's snapshot boundary intact.
-func (b *RequestBuilder) compilePlanFrom(snap clientSnapshot) (*requestPlan, error) { //nolint:gocritic // A client snapshot is intentionally copied at the request boundary.
+// compilePlanFrom returns the validated bodyless request for delivery.
+// Each inspection or send compiles its own plan and request.
+func (b *RequestBuilder) compilePlanFrom(snap clientSnapshot) (*requestPlan, *http.Request, error) { //nolint:gocritic // A client snapshot is intentionally copied at the request boundary.
 	builderMetadata := snapshotBuilderMetadata(b)
 	targetSnapshot := snapshotRequestTarget(b)
 	requestPath := targetSnapshot.resolvedPath()
+	pathTrace := requestPathTrace{path: targetSnapshot.path}
 
-	parsedURL, query, err := resolveRequestURL(snap.baseURL, requestPath, builderMetadata.queries)
+	parsedURL, query, err := resolveRequestURL(snap.baseURL, requestPath, builderMetadata.queries, &pathTrace)
 	if err != nil {
-		return nil, newRequestPlanCreationError(err)
+		return nil, nil, newRequestPlanCreationError(err)
 	}
 	request, err := http.NewRequestWithContext(context.Background(), b.method, parsedURL.String(), nil)
 	if err != nil {
-		return nil, newRequestPlanCreationError(err)
+		return nil, nil, newRequestPlanCreationError(err)
 	}
 
-	clientMetadata := snap.metadata.clone()
+	clientMetadata := snap.metadata
 	headers := mergePlanHeaderOccurrences(clientMetadata.headers, builderMetadata.headers)
 	for i := range headers {
 		if isCredentialHeader(headers[i].name) {
@@ -100,32 +102,33 @@ func (b *RequestBuilder) compilePlanFrom(snap clientSnapshot) (*requestPlan, err
 		}
 	}
 	orderedHeaders := compileOrderedHeaders(snap.orderedHeaders, b.orderedHeaders, builderMetadata.headers)
-	semanticHeaders := headersFromOccurrences(headers)
-	syncOrderedHeaderValues(orderedHeaders, semanticHeaders)
-	clientOrderedHeaders := cloneOrderedHeaders(snap.orderedHeaders)
+	if orderedHeaders != nil {
+		syncOrderedHeaderValues(orderedHeaders, headersFromOccurrences(headers))
+	}
 	requestOrderedHeaders := cloneOrderedHeaders(b.orderedHeaders)
 
 	cookies := compileCookieOccurrences(clientMetadata, builderMetadata)
 	body := cloneRequestBodyPlan(b.body)
+	pathTrace.params = tracePathParams(targetSnapshot)
 
 	return &requestPlan{
 		method:                request.Method,
-		targetURL:             parsedURL.Clone(),
+		targetURL:             parsedURL,
 		target:                targetSnapshot,
-		pathTrace:             traceRequestTarget(snap.baseURL, requestPath, targetSnapshot),
+		pathTrace:             pathTrace,
 		query:                 query,
 		headers:               headers,
 		orderedHeaders:        orderedHeaders,
 		clientMetadata:        clientMetadata,
 		requestMetadata:       builderMetadata,
-		clientOrderedHeaders:  clientOrderedHeaders,
+		clientOrderedHeaders:  snap.orderedHeaders,
 		requestOrderedHeaders: requestOrderedHeaders,
 		cookies:               cookies,
 		clientAuth:            snap.auth,
 		requestAuth:           b.auth,
 		auth:                  effectiveAuth(snap.auth, b.auth),
 		body:                  body,
-	}, nil
+	}, request, nil
 }
 
 // bodyPreflightHeaders is the request-local header view historically consumed
@@ -171,17 +174,9 @@ func snapshotRequestTarget(b *RequestBuilder) requestTarget {
 	return target
 }
 
-func traceRequestTarget(baseURL, requestPath string, target requestTarget) requestPathTrace {
-	trace := requestPathTrace{path: target.path}
-	if parsed, err := url.Parse(requestPath); err == nil {
-		trace.requestAbsolute = parsed.IsAbs()
-	}
-	if !trace.requestAbsolute && baseURL != "" {
-		if base, err := url.Parse(baseURL); err == nil {
-			escapedPath := base.EscapedPath()
-			trace.basePathActive = escapedPath != "" && escapedPath != "/"
-			trace.basePathPrivate = trace.basePathActive
-		}
+func tracePathParams(target requestTarget) []requestPathParamTrace {
+	if len(target.pathParams) == 0 {
+		return nil
 	}
 	keys := make([]string, 0, len(target.pathParams))
 	for name := range target.pathParams {
@@ -190,10 +185,11 @@ func traceRequestTarget(baseURL, requestPath string, target requestTarget) reque
 	slices.Sort(keys)
 
 	scheme, authority, userinfo, path, query, fragment := splitPathTraceSource(target.path.rawValue())
+	params := make([]requestPathParamTrace, 0, len(keys))
 	for _, name := range keys {
 		value := target.pathParams[name]
 		token := "{" + name + "}"
-		trace.params = append(trace.params, requestPathParamTrace{
+		params = append(params, requestPathParamTrace{
 			name:                 name,
 			value:                value,
 			schemeOccurrences:    strings.Count(scheme, token),
@@ -204,7 +200,7 @@ func traceRequestTarget(baseURL, requestPath string, target requestTarget) reque
 			fragmentOccurrences:  strings.Count(fragment, token),
 		})
 	}
-	return trace
+	return params
 }
 
 // splitPathTraceSource is intentionally lexical. It preserves the source
@@ -362,7 +358,7 @@ func mergePlanHeaderOccurrences(client, request []requestOccurrence) []requestOc
 		}
 		merged = kept
 	}
-	return append(merged, cloneRequestOccurrences(request)...)
+	return append(merged, request...)
 }
 
 func headersFromOccurrences(occurrences []requestOccurrence) http.Header {

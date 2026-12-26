@@ -304,43 +304,34 @@ func TestMultipartLifecycleStreamClose(t *testing.T) {
 		closeResults := make(chan error, 2)
 		go func() { closeResults <- result.response.Close() }()
 		synctest.Wait()
-		go func() { closeResults <- result.response.Raw().Body.Close() }()
-		synctest.Wait()
-		returnedBeforeRelease := false
-		var closeErr1 error
 		select {
-		case closeErr1 = <-closeResults:
-			returnedBeforeRelease = true
+		case <-closeResults:
+			t.Fatal("StreamResponse.Close returned while a multipart source Read was active")
 		default:
 		}
 
+		// A second Close can block on sync.Once's mutex. synctest.Wait cannot
+		// observe that as a durable block, so signal the second caller directly.
+		started := make(chan struct{})
+		go func() {
+			close(started)
+			closeResults <- result.response.Raw().Body.Close()
+		}()
+		<-started
 		close(release)
 		released = true
-		var closeErr2 error
-		if returnedBeforeRelease {
+
+		var closeErrs [2]error
+		for i := range closeErrs {
 			select {
-			case closeErr2 = <-closeResults:
-			case <-time.After(time.Second):
-				t.Fatal("concurrent StreamResponse.Close did not finish after releasing the source")
-			}
-		} else {
-			select {
-			case closeErr1 = <-closeResults:
-			case <-time.After(time.Second):
-				t.Fatal("StreamResponse.Close did not finish after releasing the source")
-			}
-			select {
-			case closeErr2 = <-closeResults:
+			case closeErrs[i] = <-closeResults:
+				assert.ErrorIs(t, closeErrs[i], sourceErr)
+				assert.ErrorIs(t, closeErrs[i], responseCloseErr)
 			case <-time.After(time.Second):
 				t.Fatal("concurrent StreamResponse.Close did not finish after releasing the source")
 			}
 		}
-		assert.False(t, returnedBeforeRelease, "StreamResponse.Close returned while a multipart source Read was active")
-		assert.ErrorIs(t, closeErr1, sourceErr)
-		assert.ErrorIs(t, closeErr1, responseCloseErr)
-		assert.ErrorIs(t, closeErr2, sourceErr)
-		assert.ErrorIs(t, closeErr2, responseCloseErr)
-		assert.Equal(t, closeErr1, closeErr2)
+		assert.Equal(t, closeErrs[0], closeErrs[1])
 		assert.Equal(t, 1, responseBody.closes)
 		assert.Zero(t, source.active.Load())
 		assert.Zero(t, source.closes.Load(), "the borrowed source must remain caller-owned")

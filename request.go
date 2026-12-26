@@ -86,14 +86,19 @@ func (b *RequestBuilder) DelPathParam(key ...string) *RequestBuilder {
 	return b
 }
 
-func resolveRequestURL(baseURL, requestPath string, builder []requestOccurrence) (*url.URL, []requestOccurrence, error) {
+func resolveRequestURL(
+	baseURL, requestPath string,
+	builder []requestOccurrence,
+	trace *requestPathTrace,
+) (*url.URL, []requestOccurrence, error) {
 	requestURL, err := url.Parse(requestPath)
 	if err != nil {
 		return nil, nil, err
 	}
+	trace.requestAbsolute = requestURL.IsAbs()
 	requestQuery, err := url.ParseQuery(requestURL.RawQuery)
 	if err != nil {
-		if !requestURL.IsAbs() || len(builder) != 0 {
+		if !trace.requestAbsolute || len(builder) != 0 {
 			return nil, nil, err
 		}
 		requestQuery = nil // An unmerged absolute URL keeps its raw query.
@@ -101,12 +106,15 @@ func resolveRequestURL(baseURL, requestPath string, builder []requestOccurrence)
 
 	resolved := requestURL
 	var baseQuery url.Values
-	if !requestURL.IsAbs() && baseURL != "" {
+	if !trace.requestAbsolute && baseURL != "" {
 		base, err := url.Parse(baseURL)
 		if err != nil {
 			return nil, nil, err
 		}
-		path, rawPath, err := joinEscapedURLPath(base.EscapedPath(), requestURL.EscapedPath())
+		basePath := base.EscapedPath()
+		trace.basePathActive = basePath != "" && basePath != "/"
+		trace.basePathPrivate = trace.basePathActive
+		path, rawPath, err := joinEscapedURLPath(basePath, requestURL.EscapedPath())
 		if err != nil {
 			return nil, nil, err
 		}

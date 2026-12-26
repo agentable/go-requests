@@ -292,7 +292,8 @@ func TestMiddlewareShortCircuitClosesOriginalOnce(t *testing.T) {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://example.test", body)
 			require.NoError(t, err)
 			wrapperClosed := make(chan struct{}, 2)
-			d := &openedDelivery{request: req, middlewares: []Middleware{
+			d := &openedDelivery{request: req, deliverySnapshot: &deliverySnapshot{}}
+			d.middlewares = []Middleware{
 				func(MiddlewareHandlerFunc) MiddlewareHandlerFunc {
 					return func(req *http.Request) (*http.Response, error) {
 						switch mode {
@@ -304,7 +305,7 @@ func TestMiddlewareShortCircuitClosesOriginalOnce(t *testing.T) {
 						return nil, nil
 					}
 				},
-			}}
+			}
 			_, err = d.do()
 			require.NoError(t, err)
 			assert.Zero(t, d.attempts)

@@ -58,6 +58,7 @@ func (b *RequestBuilder) NoRetry() *RequestBuilder {
 // before body materialization begins.
 type deliverySnapshot struct {
 	plan                 *requestPlan
+	preflight            *http.Request
 	client               clientSnapshot
 	middlewares          []Middleware
 	retryPolicy          RetryPolicy
@@ -67,13 +68,10 @@ type deliverySnapshot struct {
 
 type openedDelivery struct {
 	deliveryCleanup
-	request              *http.Request
-	client               clientSnapshot
-	middlewares          []Middleware
-	retryPolicy          RetryPolicy
-	maxResponseBodyBytes int64
-	start                time.Time
-	attempts             int
+	*deliverySnapshot
+	request  *http.Request
+	start    time.Time
+	attempts int
 }
 
 // deliveryCleanup moves to a successful stream. Every other exit runs it
@@ -93,7 +91,7 @@ func (b *RequestBuilder) compileDeliverySnapshot() (*deliverySnapshot, error) {
 	}
 
 	snap := b.client.snapshot()
-	plan, err := b.compilePlanFrom(snap)
+	plan, preflight, err := b.compilePlanFrom(snap)
 	if err != nil {
 		if creation, ok := errors.AsType[*requestPlanCreationError](err); ok {
 			if snap.logger != nil {
@@ -119,6 +117,7 @@ func (b *RequestBuilder) compileDeliverySnapshot() (*deliverySnapshot, error) {
 	}
 	return &deliverySnapshot{
 		plan:                 plan,
+		preflight:            preflight,
 		client:               snap,
 		middlewares:          slices.Clone(b.middlewares),
 		retryPolicy:          retryPolicy.normalize(),
@@ -159,10 +158,6 @@ func (s *deliverySnapshot) openDelivery(ctx context.Context) (*openedDelivery, e
 		return nil, fmt.Errorf("%w: delivery snapshot", ErrInvalidConfigValue)
 	}
 	start := time.Now()
-	if _, err := http.NewRequestWithContext(ctx, s.plan.method, s.plan.targetURL.String(), nil); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRequestCreationFailed, sanitizeURLDiagnosticError(err))
-	}
-
 	deliveryContext, cancel := prepareDeliveryContext(ctx, s.timeout)
 	cancelOnError := func() {
 		if cancel != nil {
@@ -182,16 +177,22 @@ func (s *deliverySnapshot) openDelivery(ctx context.Context) (*openedDelivery, e
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(deliveryContext, s.plan.method, s.plan.targetURL.String(), preparedBody.body)
-	if err != nil {
-		cancelOnError()
-		if s.client.logger != nil {
-			s.client.logger.Errorf("Error creating request: %v", sanitizeURLDiagnosticError(err))
+	var req *http.Request
+	if preparedBody.body == nil {
+		req = s.preflight.WithContext(deliveryContext)
+	} else {
+		// Let net/http bind readers, including zero-length bodies and closers.
+		req, err = http.NewRequestWithContext(deliveryContext, s.plan.method, s.plan.targetURL.String(), preparedBody.body)
+		if err != nil {
+			cancelOnError()
+			if s.client.logger != nil {
+				s.client.logger.Errorf("Error creating request: %v", sanitizeURLDiagnosticError(err))
+			}
+			return nil, fmt.Errorf("%w: %w", ErrRequestCreationFailed, sanitizeURLDiagnosticError(err))
 		}
-		return nil, fmt.Errorf("%w: %w", ErrRequestCreationFailed, sanitizeURLDiagnosticError(err))
+		req.GetBody = preparedBody.getBody
+		req.ContentLength = preparedBody.contentLength
 	}
-	req.GetBody = preparedBody.getBody
-	req.ContentLength = preparedBody.contentLength
 	req = applyPlanAuthAndHeaders(req, s.plan, preparedBody.contentType)
 	var rawBody *deliveryBody
 	if s.plan.body.kind == requestBodyReader && req.Body != nil && req.Body != http.NoBody {
@@ -203,17 +204,12 @@ func (s *deliverySnapshot) openDelivery(ctx context.Context) (*openedDelivery, e
 	}
 
 	return &openedDelivery{
-		request:              req,
-		client:               s.client,
-		middlewares:          slices.Clone(s.middlewares),
-		retryPolicy:          s.retryPolicy,
-		maxResponseBodyBytes: s.maxResponseBodyBytes,
-		deliveryCleanup: deliveryCleanup{
-			multipartLifecycle: preparedBody.multipartLifecycle,
-			rawBody:            rawBody,
-			cancel:             cancel,
-		},
-		start: start,
+		request:            req,
+		deliverySnapshot:   s,
+		multipartLifecycle: preparedBody.multipartLifecycle,
+		rawBody:            rawBody,
+		cancel:             cancel,
+		start:              start,
 	}, nil
 }
 

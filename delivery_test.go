@@ -17,6 +17,28 @@ import (
 	"github.com/test-go/testify/require"
 )
 
+func TestBodylessDeliveryOwnsRequestPerSend(t *testing.T) {
+	t.Parallel()
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+	})))
+	builder := client.Request("", "https://example.test:/original").Header("X-Request", "original")
+	first, err := builder.Send(t.Context())
+	require.NoError(t, err)
+	first.Raw().Request.URL.Path = "/changed"
+	first.Raw().Request.Header.Set("X-Request", "changed")
+
+	second, err := builder.SendStream(t.Context())
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, second.Close()) }()
+	req := second.Raw().Request
+	assert.Equal(t, http.MethodGet, req.Method)
+	assert.Equal(t, "example.test", req.Host)
+	assert.Equal(t, "/original", req.URL.Path)
+	assert.Equal(t, "original", req.Header.Get("X-Request"))
+	assert.Nil(t, req.Body)
+}
+
 func TestRequestNilResponseError(t *testing.T) {
 	t.Parallel()
 
