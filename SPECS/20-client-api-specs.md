@@ -129,6 +129,19 @@ returns an explicit caller-owned transport for `WithTransport`. Root transport
 options that require `*http.Transport` fail with `ErrInvalidTransportType` when
 applied to HTTP/3 or another incompatible custom transport.
 
+### Idle connections
+
+`Client.CloseIdleConnections()` releases idle connections in the client's
+own `*http.Transport`. Options such as `WithoutProxy` create a private pool.
+Explicit standard transports supplied through `WithTransport` or
+`WithHTTPClient` are cloned. `Client.Clone` and `AsHTTPClient` each create
+an independent pool when the source has a configured standard transport.
+
+The call leaves traffic in progress untouched and the client remains usable.
+Callers still close every successful stream. With a nil transport the method
+leaves `http.DefaultTransport` alone. It also skips borrowed custom transports,
+including HTTP/3, even if they expose their own idle connection cleanup method.
+
 ## TLS and HTTP/2
 
 `Client` owns TLS configuration and certificate material through its active
@@ -237,6 +250,15 @@ The built-in policies are:
 - `NewHostRedirectPolicy`
 
 Multiple redirect policies MAY be composed in one `WithRedirectPolicy` call. They run in argument order and the first error stops redirect processing.
+
+`NewAllowRedirectPolicy(n)` permits up to `n` redirects after the initial
+request. For `/a → /b → /c`, limits 0, 1 and 2 stop at `/a`, `/b` and `/c`
+respectively. At limits 0 and 1, delivery returns a nil response and a
+`DeliveryError` matching `ErrTooManyRedirects` with the rejected redirect's
+status. Limit 2 reaches the final response. Without retries all three
+outcomes report one [attempt](41-delivery.md#delivery-outcomes).
+With a positive limit, calling `Apply` without an initial request in `via`
+returns `ErrRedirectNotAllowed` because the origin cannot be checked.
 
 Policies only admit, reject, or limit redirects and apply the package's
 credential-forwarding rule. `net/http` exclusively constructs each redirect

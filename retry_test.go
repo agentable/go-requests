@@ -3,13 +3,16 @@ package requests
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/test-go/testify/require"
 )
 
 type retryTimeoutError struct{}
@@ -109,31 +112,93 @@ func TestDefaultRetryIfClassifiesResponses(t *testing.T) {
 	}
 }
 
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, time.July, 31, 12, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		value string
+		delay time.Duration
+		valid bool
+	}{
+		{"0", 0, true},
+		{" \t003 ", 3 * time.Second, true},
+		{now.Add(3 * time.Second).Format(http.TimeFormat), 3 * time.Second, true},
+		{now.Format(http.TimeFormat), 0, true},
+		{now.Add(-time.Second).Format(http.TimeFormat), 0, true},
+		{"9223372036", 9223372036 * time.Second, true},
+		{"9223372037", 0, false},
+		{"18446744073709551616", 0, false},
+		{"Fri, 31 Dec 9999 23:59:59 GMT", 0, false},
+		{"", 0, false},
+		{"-1", 0, false},
+		{"+1", 0, false},
+		{"1.5", 0, false},
+		{"1, 2", 0, false},
+		{"later", 0, false},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			delay, valid := ParseRetryAfter(test.value, now)
+			assert.Equal(t, test.valid, valid)
+			assert.Equal(t, test.delay, delay)
+		})
+	}
+
+	// Time.Sub saturates at MaxInt64 for both of these dates.
+	date := now.Format(http.TimeFormat)
+	start := now.Add(-math.MaxInt64)
+	delay, valid := ParseRetryAfter(date, start)
+	assert.True(t, valid)
+	assert.Equal(t, time.Duration(math.MaxInt64), delay)
+	delay, valid = ParseRetryAfter(date, start.Add(-time.Nanosecond))
+	assert.False(t, valid)
+	assert.Zero(t, delay)
+}
+
 func TestRetryAfterDelay(t *testing.T) {
-	fallback := 2 * time.Second
-
-	t.Run("Seconds", func(t *testing.T) {
-		resp := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": []string{"3"}}}
-		assert.Equal(t, 3*time.Second, retryAfterDelay(resp, fallback))
-	})
-
-	t.Run("HTTPDate", func(t *testing.T) {
-		when := time.Now().Add(150 * time.Millisecond).UTC().Format(http.TimeFormat)
-		resp := &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Retry-After": []string{when}}}
-		delay := retryAfterDelay(resp, fallback)
-		assert.GreaterOrEqual(t, delay, time.Duration(0))
-		assert.LessOrEqual(t, delay, 500*time.Millisecond)
-	})
-
-	t.Run("InvalidFallsBack", func(t *testing.T) {
-		resp := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": []string{"bad"}}}
-		assert.Equal(t, fallback, retryAfterDelay(resp, fallback))
-	})
-
-	t.Run("IgnoredForOtherStatus", func(t *testing.T) {
-		resp := &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{"Retry-After": []string{"3"}}}
-		assert.Equal(t, fallback, retryAfterDelay(resp, fallback))
-	})
+	const fallback = 2 * time.Second
+	for _, test := range []struct {
+		name     string
+		status   int
+		value    string
+		ignore   bool
+		delay    time.Duration
+		backoffs int
+	}{
+		{"rate limited", http.StatusTooManyRequests, "3", false, 3 * time.Second, 0},
+		{"unavailable", http.StatusServiceUnavailable, "0", false, 0, 0},
+		{"invalid", http.StatusTooManyRequests, "bad", false, fallback, 1},
+		{"overflow", http.StatusServiceUnavailable, "9223372037", false, fallback, 1},
+		{"other status", http.StatusInternalServerError, "3", false, fallback, 1},
+		{"explicit backoff", http.StatusTooManyRequests, "3", true, fallback, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				calls, backoffs := 0, 0
+				client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					calls++
+					return &http.Response{
+						Request:    req,
+						StatusCode: test.status,
+						Header:     http.Header{"Retry-After": {test.value}},
+						Body:       http.NoBody,
+					}, nil
+				})))
+				start := time.Now()
+				resp, err := client.Get("https://example.test").Retry(RetryPolicy{
+					Max:              1,
+					IgnoreRetryAfter: test.ignore,
+					Backoff: func(int) time.Duration {
+						backoffs++
+						return fallback
+					},
+				}).Send(t.Context())
+				require.NoError(t, err)
+				assert.Equal(t, test.delay, time.Since(start))
+				assert.Equal(t, test.backoffs, backoffs)
+				assert.Equal(t, 2, calls)
+				assert.Equal(t, 2, resp.Attempts())
+			})
+		})
+	}
 }
 
 func TestJitterBackoffStrategy(t *testing.T) {

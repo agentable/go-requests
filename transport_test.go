@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -88,6 +89,88 @@ func TestConnectionPoolOptions(t *testing.T) {
 	assert.Equal(t, 10, transport.MaxIdleConnsPerHost)
 	assert.Equal(t, 20, transport.MaxConnsPerHost)
 	assert.Equal(t, 30*time.Second, transport.IdleConnTimeout)
+}
+
+func TestCloseIdleConnectionsIsolatesClientPools(t *testing.T) {
+	var connections atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	send := func(client *Client, want int32) {
+		t.Helper()
+		_, err := client.Get(server.URL).Send(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, want, connections.Load())
+	}
+	shared := newTestClient(t)
+	send(shared, 1)
+	shared.CloseIdleConnections()
+	send(shared, 1)
+
+	client := newTestClient(t, WithHTTPClient(&http.Client{Transport: http.DefaultTransport}))
+	defer client.CloseIdleConnections()
+	clone, err := client.Clone()
+	require.NoError(t, err)
+	defer clone.CloseIdleConnections()
+	send(client, 2)
+	send(clone, 3)
+
+	client.CloseIdleConnections()
+	send(shared, 3)
+	send(clone, 3)
+	send(client, 4)
+	clone.CloseIdleConnections()
+	send(client, 4)
+	send(clone, 5)
+}
+
+func TestCloseIdleConnectionsLeavesStreamOpen(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Error(err)
+			return
+		}
+		select {
+		case <-release:
+			_, _ = w.Write([]byte("payload"))
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	client := newTestClient(t, WithoutProxy())
+	defer client.CloseIdleConnections()
+	stream, err := client.Get(server.URL).SendStream(t.Context())
+	require.NoError(t, err)
+	client.CloseIdleConnections()
+	close(release)
+	body, err := io.ReadAll(stream)
+	assert.NoError(t, err)
+	assert.Equal(t, "payload", string(body))
+	assert.NoError(t, stream.Close())
+}
+
+type borrowedTransport struct {
+	http.RoundTripper
+	closed int
+}
+
+func (t *borrowedTransport) CloseIdleConnections() { t.closed++ }
+
+func TestCloseIdleConnectionsSkipsBorrowedTransport(t *testing.T) {
+	transport := &borrowedTransport{RoundTripper: http.DefaultTransport}
+	client := newTestClient(t, WithTransport(transport))
+	client.CloseIdleConnections()
+	assert.Zero(t, transport.closed)
 }
 
 func TestHTTP2OptionsPreserveHTTPTransportSettings(t *testing.T) {
@@ -215,8 +298,8 @@ func TestWithTransportIsolatesConfiguration(t *testing.T) {
 	first := newTestClient(t, WithTransport(input))
 	second := newTestClient(t, WithTransport(input), WithMaxIdleConns(11), WithProxy(proxy.URL), WithTLSServerName("second"), WithHTTP2())
 	defer input.CloseIdleConnections()
-	defer first.UnsafeHTTPClient().CloseIdleConnections()
-	defer second.UnsafeHTTPClient().CloseIdleConnections()
+	defer first.CloseIdleConnections()
+	defer second.CloseIdleConnections()
 	assert.Equal(t, 7, input.MaxIdleConns)
 	assert.Nil(t, input.Proxy)
 	assert.Equal(t, "original", input.TLSClientConfig.ServerName)
@@ -242,8 +325,8 @@ func TestWithTransportTLSIsolation(t *testing.T) {
 	input := server.Client().Transport.(*http.Transport)
 	first := newTestClient(t, WithTransport(input))
 	second := newTestClient(t, WithTransport(input), WithTLSConfig(&tls.Config{RootCAs: x509.NewCertPool()}))
-	defer first.UnsafeHTTPClient().CloseIdleConnections()
-	defer second.UnsafeHTTPClient().CloseIdleConnections()
+	defer first.CloseIdleConnections()
+	defer second.CloseIdleConnections()
 	_, err := second.Get(server.URL).Send(t.Context())
 	require.Error(t, err)
 	_, err = first.Get(server.URL).Send(t.Context())

@@ -43,7 +43,7 @@ func TestAsHTTPClientDoesNotReintroduceCredentialsAcrossOrigins(t *testing.T) {
 	client := newTestClient(t,
 		WithBearerAuth("default-token"),
 		WithCookies(map[string]string{"session": "default"}),
-		WithRedirectPolicy(NewAllowRedirectPolicy(2)),
+		WithRedirectPolicy(NewAllowRedirectPolicy(1)),
 	)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, source.URL, nil)
 	require.NoError(t, err)

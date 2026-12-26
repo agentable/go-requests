@@ -30,7 +30,7 @@ they do not change the zero-value default.
 | `RetryPolicy.Max` | `0` (no retries) | Retries are opt in. Defaulting to >0 would silently re-send POSTs, PUTs, and PATCHes when the body happens to be replayable; that is not a safe assumption to bake into a primitive. |
 | `RetryPolicy.Backoff` | `ConstantBackoffStrategy(1*time.Second)` | Always populated so callers who set `Max` without thinking about backoff still get a sane delay between attempts. The delay gives a recovering server time between attempts. |
 | `RetryPolicy.ShouldRetry` | `DefaultRetryIf` | Retries timeout-classified errors, errors containing `*net.OpError`, 408, 429, and 5xx. Deterministic TLS verification errors are not retried. Callers who want stricter behavior must override. |
-| `RetryPolicy.IgnoreRetryAfter` | `false` | `Retry-After` should be honored by default for 429 and 503 responses. Callers can opt out when their latency budget makes backoff authoritative. |
+| `RetryPolicy.IgnoreRetryAfter` | `false` | A [valid Retry-After](41-delivery.md#retry-after-handling) on 429 or 503 supplies the delay. Otherwise the client calls `Backoff`. |
 | Body replay | auto-snapshot for `*bytes.Buffer` and `ReadAt+Seek+Size` readers | The library opts callers into replay safely (buffer if cheap, refuse otherwise) instead of silently re-sending unreplayable streams. |
 
 Negative client and request-local retry counts are invalid configuration; they
@@ -59,7 +59,7 @@ timeout. A fingerprint profile supplies its uTLS handshake through this option.
 
 | Field | Default | Why |
 |---|---|---|
-| `http.Client.CheckRedirect` | unset (Go default: up to 10 redirects) | Passthrough to `net/http`'s default redirect behavior. Callers who want stricter limits or host pinning opt in via `WithRedirectPolicy(...)` with `Prohibit` / `Allow(N)` / `SpecifiedDomain(...)`. |
+| `http.Client.CheckRedirect` | unset | `net/http` controls redirects. Use [WithRedirectPolicy](20-client-api-specs.md#redirect-policy) with `NewProhibitRedirectPolicy`, `NewAllowRedirectPolicy(n)` or `NewHostRedirectPolicy` for explicit controls. |
 
 ## Proxy
 

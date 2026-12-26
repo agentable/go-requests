@@ -13,8 +13,8 @@ go get github.com/agentable/go-requests
 
 ## Fetch a post
 
-This example starts a local server and prints `1 hello`. It gives the client
-a five-second timeout and limits the response to 1 MiB.
+This example starts a local server and prints `1 hello`. It connects directly,
+sets a five-second timeout and limits the response to 1 MiB.
 
 ```go
 package main
@@ -39,11 +39,13 @@ func main() {
 	client, err := requests.New(
 		requests.WithBaseURL(server.URL),
 		requests.WithTimeout(5*time.Second),
+		requests.WithoutProxy(),
 	)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
+	defer client.CloseIdleConnections()
 
 	resp, err := client.Get("/posts/{id}").
 		PathParam("id", "1").
@@ -129,8 +131,14 @@ if err != nil {
 fmt.Println(resp.StatusCode(), resp.Attempts())
 ```
 
-An earlier parent deadline still applies. The client honors `Retry-After` on
-429 and 503 by default. `NoRetry()` disables client retries for one request.
+An earlier parent deadline still applies. A valid `Retry-After` on 429 or 503
+sets the delay and skips `Backoff`. Set `IgnoreRetryAfter: true` when your
+backoff function chooses and records the delay. To read a header yourself,
+use `delay, ok := requests.ParseRetryAfter(value, time.Now())`. Zero seconds
+and past dates give a valid zero delay. Invalid or oversized values return
+`ok == false`.
+
+`NoRetry()` disables client retries for one request.
 If a retry requires resending a one-use body, delivery fails with
 `ErrRequestBodyNotReplayable`. [Retry and delivery](SPECS/41-delivery.md)
 
@@ -153,6 +161,11 @@ if limit, ok := errors.AsType[*requests.ResponseBodyLimitError](err); ok {
 Use `errors.Is` for causes such as `context.Canceled` and
 `requests.ErrAutoRedirectDisabled`. A completed 503 response still comes with
 a nil Go error. [Delivery outcomes](SPECS/41-delivery.md#delivery-outcomes)
+
+To follow one redirect, pass
+`requests.WithRedirectPolicy(requests.NewAllowRedirectPolicy(1))` to
+`requests.New`. A second redirect fails with `requests.ErrTooManyRedirects`.
+The attempt count stays at one. See the [local example](examples/fetch-post/main.go).
 
 ## Read a stream
 
@@ -193,9 +206,14 @@ one way to read the stream because the scanner can read ahead.
 | `go get github.com/agentable/go-requests/fingerprint` | TLS ClientHello profiles |
 | `go get github.com/agentable/go-requests/http3` | HTTP/3 transport for `WithTransport` |
 
+Call `client.CloseIdleConnections()` when you finish with a client that has
+its own standard transport. Active streams stay open. The method leaves the
+shared default transport and borrowed transports alone. Close a custom
+transport, including HTTP/3, after its last user finishes.
+
 Use `client.AsHTTPClient()` for an SDK that accepts a standard HTTP client.
-The snapshot excludes builder headers, auth, middleware, and retry policy.
-Close a custom transport after every client and clone has finished using it.
+The snapshot has its own copy of any configured standard transport. It
+excludes builder headers, auth, middleware, and retry policy.
 [Transport rules](SPECS/20-client-api-specs.md) · [Profiles](SPECS/25-profile-api-specs.md)
 
 ## Development

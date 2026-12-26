@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -56,7 +57,7 @@ type RetryIfFunc func(req *http.Request, resp *http.Response, err error) bool
 type RetryPolicy struct {
 	// Max is the number of retry attempts after the first delivery attempt.
 	Max int
-	// Backoff returns the delay before the next retry.
+	// Backoff returns the delay when no Retry-After value applies.
 	Backoff BackoffStrategy
 	// ShouldRetry decides whether an HTTP response should be retried.
 	ShouldRetry RetryIfFunc
@@ -86,11 +87,13 @@ func (p RetryPolicy) normalize() RetryPolicy {
 }
 
 func (p RetryPolicy) delay(attempt int, resp *http.Response) time.Duration {
-	delay := p.Backoff(attempt)
-	if p.IgnoreRetryAfter {
-		return delay
+	if !p.IgnoreRetryAfter && resp != nil &&
+		(resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
+		if delay, ok := ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
+			return delay
+		}
 	}
-	return retryAfterDelay(resp, delay)
+	return p.Backoff(attempt)
 }
 
 // DefaultRetryIf retries timeout-classified errors, errors containing
@@ -111,29 +114,25 @@ func DefaultRetryIf(req *http.Request, resp *http.Response, err error) bool {
 		resp.StatusCode >= 500
 }
 
-func retryAfterDelay(resp *http.Response, fallback time.Duration) time.Duration {
-	if resp == nil {
-		return fallback
+// ParseRetryAfter parses one Retry-After value as unsigned decimal seconds or
+// an HTTP date relative to now. Zero seconds and dates at or before now return
+// (0, true). Invalid values and delays that exceed [time.Duration] return (0, false).
+func ParseRetryAfter(value string, now time.Time) (time.Duration, bool) {
+	value = strings.Trim(value, " \t")
+	if value == "" {
+		return 0, false
 	}
-	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable {
-		return fallback
-	}
-
-	header := resp.Header.Get("Retry-After")
-	if header == "" {
-		return fallback
-	}
-
-	if seconds, err := strconv.Atoi(header); err == nil {
-		if seconds < 0 {
-			return fallback
+	if value[0] >= '0' && value[0] <= '9' {
+		seconds, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || seconds > uint64(math.MaxInt64/time.Second) {
+			return 0, false
 		}
-		return time.Duration(seconds) * time.Second
+		return time.Duration(seconds) * time.Second, true
 	}
 
-	if when, err := http.ParseTime(header); err == nil {
-		return max(time.Until(when), 0)
+	when, err := http.ParseTime(value)
+	if err != nil || when.After(now.Add(math.MaxInt64)) {
+		return 0, false
 	}
-
-	return fallback
+	return max(when.Sub(now), 0), true
 }

@@ -106,14 +106,19 @@ Backoff strategies receive a zero-based retry attempt index. If `RetryPolicy.Bac
 
 ## Retry-After Handling
 
-For `429` and `503`, the retry loop checks `Retry-After` before falling back to the configured backoff strategy unless `RetryPolicy.IgnoreRetryAfter` is true.
+`ParseRetryAfter(value string, now time.Time) (time.Duration, bool)` parses
+one header value without reading the clock or deciding whether to retry.
+It trims surrounding spaces and tabs, then accepts unsigned decimal seconds
+or an HTTP date recognized by `http.ParseTime`. Dates are relative to `now`.
+Zero seconds and dates at or before `now` return `0, true`. Malformed values
+and delays beyond `time.Duration` return `0, false`. For example, 9,223,372,036
+whole seconds fit and 9,223,372,037 overflow.
 
-Supported `Retry-After` forms are:
-
-- integer seconds
-- HTTP date
-
-Invalid or negative `Retry-After` values fall back to the configured strategy.
+Once a retry is selected, the client uses a valid first `Retry-After` value
+on 429 or 503 and skips `Backoff`. Otherwise it calls `Backoff` once.
+`IgnoreRetryAfter: true` always delegates the delay to `Backoff`, so callers
+can record the exact delay they choose. The request context can end the wait
+early.
 
 ## Cancellation and Cleanup
 

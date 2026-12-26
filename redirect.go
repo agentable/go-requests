@@ -46,15 +46,21 @@ type AllowRedirectPolicy struct {
 	maxRedirects int
 }
 
-// NewAllowRedirectPolicy creates a new AllowRedirectPolicy that allows up to the specified maximum number of redirects.
+// NewAllowRedirectPolicy allows up to maxRedirects hops after the initial
+// request. Zero rejects the first redirect with [ErrTooManyRedirects].
 func NewAllowRedirectPolicy(maxRedirects int) *AllowRedirectPolicy {
 	return &AllowRedirectPolicy{maxRedirects: maxRedirects}
 }
 
-// Apply allows redirects up to the configured limit, returning ErrTooManyRedirects if exceeded.
+// Apply returns [ErrTooManyRedirects] when the next hop exceeds the limit.
+// Without an initial request to check the origin, it returns [ErrRedirectNotAllowed].
 func (a *AllowRedirectPolicy) Apply(req *http.Request, via []*http.Request) error {
-	if len(via) >= a.maxRedirects {
+	// The first redirect already has the initial request in via.
+	if a.maxRedirects <= 0 || len(via) > a.maxRedirects {
 		return fmt.Errorf("stopped after %d redirects: %w", a.maxRedirects, ErrTooManyRedirects)
+	}
+	if len(via) == 0 {
+		return ErrRedirectNotAllowed
 	}
 	stripSensitiveHeadersOnRedirect(req, via[0])
 	return nil

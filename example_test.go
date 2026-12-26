@@ -25,11 +25,13 @@ func ExampleClient_Get() {
 	client, err := requests.New(
 		requests.WithBaseURL(server.URL),
 		requests.WithTimeout(5*time.Second),
+		requests.WithoutProxy(),
 	)
 	if err != nil {
 		fmt.Println("client error:", err)
 		return
 	}
+	defer client.CloseIdleConnections()
 
 	resp, err := client.Get("/posts/{id}").PathParam("id", "1").Send(context.Background())
 	if err != nil {
@@ -46,4 +48,17 @@ func ExampleClient_Get() {
 	fmt.Println(p.ID, p.Title)
 	// Output:
 	// 1 delectus aut autem
+}
+
+func ExampleParseRetryAfter() {
+	now := time.Date(2026, time.July, 31, 12, 0, 0, 0, time.UTC)
+	fmt.Println(requests.ParseRetryAfter("120", now))
+	fmt.Println(requests.ParseRetryAfter("Fri, 31 Jul 2026 12:02:00 GMT", now))
+	fmt.Println(requests.ParseRetryAfter("0", now))
+	fmt.Println(requests.ParseRetryAfter("9223372037", now))
+	// Output:
+	// 2m0s true
+	// 2m0s true
+	// 0s true
+	// 0s false
 }

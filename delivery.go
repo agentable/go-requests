@@ -379,11 +379,14 @@ func (d *openedDelivery) do() (*http.Response, error) {
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				if snap.logger != nil {
-					snap.logger.Errorf("Request canceled or timed out: %v", ctx.Err())
-				}
-				return nil, ctx.Err()
 			case <-timer.C:
+			}
+			// Cancellation wins even when a zero-delay timer is also ready.
+			if err := ctx.Err(); err != nil {
+				if snap.logger != nil {
+					snap.logger.Errorf("Request canceled or timed out: %v", err)
+				}
+				return nil, err
 			}
 		}
 

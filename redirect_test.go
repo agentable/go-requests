@@ -2,6 +2,7 @@ package requests
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -261,7 +262,7 @@ func TestRedirectPolicies(t *testing.T) {
 		case "/no-redirect":
 			_, _ = w.Write([]byte("no redirect"))
 		case "/redirect-1":
-			http.Redirect(w, r, "/redirect-2", http.StatusFound)
+			http.Redirect(w, r, "/redirect-2", http.StatusMovedPermanently)
 		case "/redirect-2":
 			http.Redirect(w, r, "/final", http.StatusFound)
 		case "/final":
@@ -280,25 +281,32 @@ func TestRedirectPolicies(t *testing.T) {
 		assert.ErrorIs(t, err, ErrAutoRedirectDisabled, "Expected auto redirect disabled error")
 	})
 
-	t.Run("AllowRedirectPolicy", func(t *testing.T) {
-		client := newTestClient(t)
-		client.setRedirectPolicy(NewAllowRedirectPolicy(3))
-
-		resp, err := client.Get(ts.URL + "/redirect-1").Send(context.Background())
-
-		assert.NoError(t, err, "Expected no errors")
-		assert.Equal(t, http.StatusOK, resp.StatusCode(), "Expected status code to be 200")
-	})
-
-	t.Run("AllowRedirectPolicy-ExceedsLimit", func(t *testing.T) {
-		client := newTestClient(t)
-		client.setRedirectPolicy(NewAllowRedirectPolicy(1))
-
-		_, err := client.Get(ts.URL + "/redirect-1").Send(context.Background())
-
-		assert.Error(t, err, "Expected to receive redirection limit error")
-		assert.ErrorIs(t, err, ErrTooManyRedirects)
-	})
+	for _, test := range []struct {
+		limit  int
+		status int
+	}{
+		{0, http.StatusMovedPermanently},
+		{1, http.StatusFound},
+		{2, http.StatusOK},
+	} {
+		t.Run(fmt.Sprintf("AllowRedirectPolicy/%d", test.limit), func(t *testing.T) {
+			client := newTestClient(t, WithRedirectPolicy(NewAllowRedirectPolicy(test.limit)))
+			resp, err := client.Get(ts.URL + "/redirect-1").NoRetry().Send(t.Context())
+			if test.status == http.StatusOK {
+				require.NoError(t, err)
+				assert.Equal(t, test.status, resp.StatusCode())
+				assert.Equal(t, "final destination", resp.String())
+				assert.Equal(t, 1, resp.Attempts())
+				return
+			}
+			assert.Nil(t, resp)
+			assert.ErrorIs(t, err, ErrTooManyRedirects)
+			detail, ok := errors.AsType[*DeliveryError](err)
+			require.True(t, ok)
+			assert.Equal(t, test.status, detail.StatusCode)
+			assert.Equal(t, 1, detail.Attempts)
+		})
+	}
 
 	t.Run("HostRedirectPolicy", func(t *testing.T) {
 		client := newTestClient(t, WithBaseURL(ts.URL))
@@ -320,6 +328,12 @@ func TestRedirectPolicies(t *testing.T) {
 		assert.Error(t, err, "Expected domain restriction error")
 		assert.ErrorIs(t, err, ErrRedirectNotAllowed)
 	})
+}
+
+func TestAllowRedirectPolicyWithoutHistory(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "https://example.test/", nil)
+	assert.ErrorIs(t, NewAllowRedirectPolicy(0).Apply(req, nil), ErrTooManyRedirects)
+	assert.ErrorIs(t, NewAllowRedirectPolicy(1).Apply(req, nil), ErrRedirectNotAllowed)
 }
 
 func TestHostRedirectPolicyMatchesExactHost(t *testing.T) {
@@ -480,7 +494,7 @@ func headersAfterRedirect(t *testing.T, sourceURL, destinationURL string) http.H
 	})}
 	client := newTestClient(t,
 		WithHTTPClient(httpClient),
-		WithRedirectPolicy(NewAllowRedirectPolicy(5)),
+		WithRedirectPolicy(NewAllowRedirectPolicy(1)),
 	)
 
 	_, err := client.Get(sourceURL).

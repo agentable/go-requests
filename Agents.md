@@ -62,6 +62,12 @@ formats sources. Check the diff before and after these commands.
   multipart parts. Honor the close contract of raw `io.ReadCloser` sources.
 - Close buffered bodies in the library. Transfer a successful stream to the
   caller and report late cleanup errors from `StreamResponse.Close`.
+- Count redirect hops after the initial request. Test the exact limit and
+  the next hop within one delivery attempt.
+- Use `ParseRetryAfter` with a fixed clock in boundary tests. Call `Backoff`
+  only when it supplies the delay.
+- Use `Client.CloseIdleConnections` for client-owned standard pools. Leave
+  the shared default and borrowed transports to their owners.
 - Apply managed TLS to standard transports. Preserve the effective first-hop
   dialer, timeouts, and TLS settings when cloning. Keep uTLS and QUIC optional.
 - Wrap causes with `%w` and preserve error classification. Keep credentials,

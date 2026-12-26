@@ -24,6 +24,19 @@ func cloneHTTPClient(client *http.Client, handshake tlsHandshakeFunc) *http.Clie
 	return &clone
 }
 
+// CloseIdleConnections closes idle connections in the client's own standard
+// transport. It leaves active requests, the shared default transport and
+// borrowed custom transports alone. The client remains usable.
+func (c *Client) CloseIdleConnections() {
+	c.mu.RLock()
+	transport, _ := c.httpClient.Transport.(*http.Transport)
+	c.mu.RUnlock()
+
+	if transport != nil {
+		transport.CloseIdleConnections()
+	}
+}
+
 // ensureTransport returns the client's transport as *http.Transport, creating one if needed.
 // Must be called with c.mu held.
 func (c *Client) ensureTransport() (*http.Transport, error) {

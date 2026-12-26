@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -116,51 +117,47 @@ func TestCancelDuringResponseBody(t *testing.T) {
 		"expected cancellation, got %v", err)
 }
 
-// TestCancelDuringRetryBackoff covers cancellation while the retry loop is
-// sleeping between attempts. The loop must wake immediately, preserve ctx.Err(),
-// and not perform another attempt.
 func TestCancelDuringRetryBackoff(t *testing.T) {
 	t.Parallel()
+	for _, value := range []string{"3600", "9223372037"} {
+		t.Run(value, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				body := &recordingResponseBody{data: []byte("retry")}
+				calls := 0
+				client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					calls++
+					return &http.Response{
+						Request:    req,
+						StatusCode: http.StatusServiceUnavailable,
+						Header:     http.Header{"Retry-After": {value}},
+						Body:       body,
+					}, nil
+				})))
 
-	var attempts int32
-	var mu sync.Mutex
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		attempts++
-		mu.Unlock()
-		http.Error(w, "boom", http.StatusInternalServerError)
-	}))
-	defer server.Close()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				time.AfterFunc(time.Second, cancel)
+				start := time.Now()
+				resp, err := client.Get("https://example.test").Retry(RetryPolicy{
+					Max:     1,
+					Backoff: ConstantBackoffStrategy(2 * time.Second),
+				}).Send(ctx)
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	client := newTestClient(t,
-		WithBaseURL(server.URL),
-		WithRetry(RetryPolicy{Max: 5, Backoff: ConstantBackoffStrategy(2 * time.Second)}),
-	)
-
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		cancel()
-	}()
-
-	start := time.Now()
-	_, err := client.Get("/").Send(ctx)
-	elapsed := time.Since(start)
-
-	require.Error(t, err)
-	assert.True(t, IsCanceled(err), "expected IsCanceled, got %v", err)
-	detail, ok := errors.AsType[*DeliveryError](err)
-	require.True(t, ok)
-	assert.Zero(t, detail.StatusCode)
-	assert.Equal(t, 1, detail.Attempts)
-	assert.Less(t, elapsed, 1500*time.Millisecond, "cancel must wake the backoff sleep promptly")
-
-	mu.Lock()
-	got := attempts
-	mu.Unlock()
-	assert.LessOrEqual(t, got, int32(2), "no further attempts after cancellation")
+				require.Error(t, err)
+				assert.Nil(t, resp)
+				assert.ErrorIs(t, err, ctx.Err())
+				assert.True(t, IsCanceled(err))
+				detail, ok := errors.AsType[*DeliveryError](err)
+				require.True(t, ok)
+				assert.Zero(t, detail.StatusCode)
+				assert.Equal(t, 1, detail.Attempts)
+				assert.Equal(t, time.Second, time.Since(start))
+				assert.Equal(t, 1, calls)
+				assert.Equal(t, len("retry"), body.readBytes)
+				assert.Equal(t, 1, body.closeCount)
+			})
+		})
+	}
 }
 
 func TestCancelDuringStream(t *testing.T) {

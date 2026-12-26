@@ -28,6 +28,10 @@ func main() {
 
 func runExample() error {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/posts/1" {
+			http.Redirect(w, r, "/posts/hello", http.StatusFound)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"userId":1,"id":1,"title":"hello","body":"world"}`))
 	}))
@@ -50,10 +54,13 @@ func fetchPost(ctx context.Context, baseURL, postID string) (Post, error) {
 	client, err := requests.New(
 		requests.WithBaseURL(baseURL),
 		requests.WithTimeout(30*time.Second),
+		requests.WithRedirectPolicy(requests.NewAllowRedirectPolicy(1)),
+		requests.WithoutProxy(),
 	)
 	if err != nil {
 		return Post{}, fmt.Errorf("failed to create client: %w", err)
 	}
+	defer client.CloseIdleConnections()
 
 	resp, err := client.Get("/posts/{post_id}").PathParam("post_id", postID).Send(ctx)
 	if err != nil {

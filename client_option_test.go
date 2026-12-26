@@ -1457,10 +1457,10 @@ func TestEffectiveTLSFromInjectedTransport(t *testing.T) {
 					opts = append(opts, WithHTTP2())
 				}
 				client := newTestClient(t, opts...)
-				defer client.UnsafeHTTPClient().CloseIdleConnections()
+				defer client.CloseIdleConnections()
 				clone, err := client.Clone(WithTLSServerName(server.Certificate().DNSNames[0]))
 				require.NoError(t, err)
-				defer clone.UnsafeHTTPClient().CloseIdleConnections()
+				defer clone.CloseIdleConnections()
 				_, err = clone.Get(server.URL).Send(t.Context())
 				assert.NoError(t, err)
 				got := client.GetTLSConfig()
