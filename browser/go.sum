@@ -1,7 +1,7 @@
 github.com/agentable/go-orderedobject v0.3.13 h1:BS39ZMQDJzXSRQ50Q9xbBBO/WJGPtLwtNPMySXelYQY=
 github.com/agentable/go-orderedobject v0.3.13/go.mod h1:a9M2gRDU66M2cIhKtnVNbIacBvd8jqNJI9qlJv6tvu4=
-github.com/agentable/go-requests v0.1.51 h1:3OkJVq1/mazs/hMYNb4xaAZ0RuMtBIS0fkq5s/D3ekk=
-github.com/agentable/go-requests v0.1.51/go.mod h1:apWFpG/ZpeesRrFJZnzf43xqF3xK036RgjOCd/at4xQ=
+github.com/agentable/go-requests v0.1.52 h1:pWF5/mCfCtomvV82T9hvvdMZJEjp40wgZ2DSW9DBc3Y=
+github.com/agentable/go-requests v0.1.52/go.mod h1:PKrzQJ0llE1PX95Pjc1AdLgm19PT8oQtgPeI+osEzHA=
 github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
 github.com/goccy/go-yaml v1.19.2/go.mod h1:XBurs7gK8ATbW4ZPGKgcbrY1Br56PdM69F7LkFRi1kA=
 github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
