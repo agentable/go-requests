@@ -29,8 +29,8 @@ they do not change the zero-value default.
 |---|---|---|
 | `RetryPolicy.Max` | `0` (no retries) | Retries are opt in. Defaulting to >0 would silently re-send POSTs, PUTs, and PATCHes when the body happens to be replayable; that is not a safe assumption to bake into a primitive. |
 | `RetryPolicy.Backoff` | `ConstantBackoffStrategy(1*time.Second)` | Always populated so callers who set `Max` without thinking about backoff still get a sane delay between attempts. The delay gives a recovering server time between attempts. |
-| `RetryPolicy.ShouldRetry` | `DefaultRetryIf` | Retries timeout-classified errors, errors containing `*net.OpError`, 408, 429, and 5xx. Deterministic TLS verification errors are not retried. Callers who want stricter behavior must override. |
-| `RetryPolicy.IgnoreRetryAfter` | `false` | A [valid Retry-After](41-delivery.md#retry-after-handling) on 429 or 503 supplies the delay. Otherwise the client calls `Backoff`. |
+| `RetryPolicy.ShouldRetry` | `DefaultRetryIf` | Retries timeout-classified errors, errors containing `*net.OpError`, 408, 429, and 5xx except 501. Deterministic TLS verification errors are not retried. Callers who want stricter behavior must override. |
+| `RetryPolicy.IgnoreRetryAfter` | `false` | A 429 or 503 response with exactly one [valid Retry-After](41-delivery.md#retry-after-handling) supplies the delay. Otherwise the client calls `Backoff`. |
 | Body replay | auto-snapshot for `*bytes.Buffer` and `ReadAt+Seek+Size` readers | The library opts callers into replay safely (buffer if cheap, refuse otherwise) instead of silently re-sending unreplayable streams. |
 
 Negative client and request-local retry counts are invalid configuration; they

@@ -86,7 +86,7 @@ If `RetryPolicy.ShouldRetry` is nil, delivery uses `DefaultRetryIf`.
 - errors whose chain contains `*net.OpError`, as classified by `IsConnectionError`
 - `408 Request Timeout`
 - `429 Too Many Requests`
-- `5xx` responses
+- `500` through `599` except `501 Not Implemented`
 
 Default retry does not retry caller cancellation, TLS certificate verification,
 malformed request construction, invalid headers, redirect policy failures, or
@@ -123,8 +123,9 @@ Zero seconds and dates at or before `now` return `0, true`. Malformed values
 and delays beyond `time.Duration` return `0, false`. For example, 9,223,372,036
 whole seconds fit and 9,223,372,037 overflow.
 
-Once a retry is selected, the client uses a valid first `Retry-After` value
-on 429 or 503 and skips `Backoff`. Otherwise it calls `Backoff` once.
+Once a retry is selected, the client skips `Backoff` only when a 429 or 503
+has exactly one valid `Retry-After` value. Missing, repeated, or malformed
+values cause one call to `Backoff`. An HTTP date keeps its comma.
 `IgnoreRetryAfter: true` always delegates the delay to `Backoff`, so callers
 can record the exact delay they choose. The request context can end the wait
 early.

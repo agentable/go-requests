@@ -158,17 +158,19 @@ func TestRetryAfterDelay(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		status   int
-		value    string
+		values   []string
 		ignore   bool
 		delay    time.Duration
 		backoffs int
 	}{
-		{"rate limited", http.StatusTooManyRequests, "3", false, 3 * time.Second, 0},
-		{"unavailable", http.StatusServiceUnavailable, "0", false, 0, 0},
-		{"invalid", http.StatusTooManyRequests, "bad", false, fallback, 1},
-		{"overflow", http.StatusServiceUnavailable, "9223372037", false, fallback, 1},
-		{"other status", http.StatusInternalServerError, "3", false, fallback, 1},
-		{"explicit backoff", http.StatusTooManyRequests, "3", true, fallback, 1},
+		{"rate limited", http.StatusTooManyRequests, []string{"3"}, false, 3 * time.Second, 0},
+		{"unavailable", http.StatusServiceUnavailable, []string{"0"}, false, 0, 0},
+		{"duplicate zero first", http.StatusTooManyRequests, []string{"0", "60"}, false, fallback, 1},
+		{"duplicate zero last", http.StatusServiceUnavailable, []string{"60", "0"}, false, fallback, 1},
+		{"invalid", http.StatusTooManyRequests, []string{"bad"}, false, fallback, 1},
+		{"overflow", http.StatusServiceUnavailable, []string{"9223372037"}, false, fallback, 1},
+		{"other status", http.StatusInternalServerError, []string{"3"}, false, fallback, 1},
+		{"explicit backoff", http.StatusTooManyRequests, []string{"3"}, true, fallback, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -178,7 +180,7 @@ func TestRetryAfterDelay(t *testing.T) {
 					return &http.Response{
 						Request:    req,
 						StatusCode: test.status,
-						Header:     http.Header{"Retry-After": {test.value}},
+						Header:     http.Header{"Retry-After": test.values},
 						Body:       http.NoBody,
 					}, nil
 				})))
@@ -303,6 +305,9 @@ func TestRetryAttemptLimits(t *testing.T) {
 		attempts int
 	}{
 		{"maximum", math.MaxInt, http.StatusOK, 1},
+		{"not implemented", 3, http.StatusNotImplemented, 1},
+		{"last server error", 3, 599, 4},
+		{"outside server errors", 3, 600, 1},
 		{"disabled", 0, http.StatusTooManyRequests, 1},
 		{"exhausted", 1, http.StatusTooManyRequests, 2},
 	} {

@@ -96,15 +96,17 @@ func (p RetryPolicy) normalize() RetryPolicy {
 func (p RetryPolicy) delay(attempt int, resp *http.Response) time.Duration {
 	if !p.IgnoreRetryAfter && resp != nil &&
 		(resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
-		if delay, ok := ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
-			return delay
+		if values := resp.Header.Values("Retry-After"); len(values) == 1 {
+			if delay, ok := ParseRetryAfter(values[0], time.Now()); ok {
+				return delay
+			}
 		}
 	}
 	return p.Backoff(attempt)
 }
 
 // DefaultRetryIf retries timeout-classified errors, errors containing
-// *net.OpError, rate limiting, and 5xx status codes. Deterministic TLS
+// *net.OpError, HTTP 408, 429, and 5xx except 501. Deterministic TLS
 // verification failures are not retried by default.
 func DefaultRetryIf(req *http.Request, resp *http.Response, err error) bool {
 	if err != nil {
@@ -116,9 +118,10 @@ func DefaultRetryIf(req *http.Request, resp *http.Response, err error) bool {
 	if resp == nil {
 		return false
 	}
-	return resp.StatusCode == http.StatusRequestTimeout ||
-		resp.StatusCode == http.StatusTooManyRequests ||
-		resp.StatusCode >= 500
+	status := resp.StatusCode
+	return status == http.StatusRequestTimeout ||
+		status == http.StatusTooManyRequests ||
+		(status >= 500 && status < 600 && status != http.StatusNotImplemented)
 }
 
 // ParseRetryAfter parses one Retry-After value as unsigned decimal seconds or
