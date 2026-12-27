@@ -1,9 +1,5 @@
-github.com/agentable/go-orderedobject v0.3.16 h1:zMIUQQlSJ7MDUm9MQqEVq4lcdNU50u64SvnRFFQu4aw=
-github.com/agentable/go-orderedobject v0.3.16/go.mod h1:a9M2gRDU66M2cIhKtnVNbIacBvd8jqNJI9qlJv6tvu4=
-github.com/agentable/go-requests v0.1.56 h1:mx+LgfzXUR7JenYbGBOWMEwV3xr/8JhNMe9O/d1Ow/U=
-github.com/agentable/go-requests v0.1.56/go.mod h1:lLGCWtIHbOf+C4yBYZ5CuQvd6R93W5YNkVkoq1xkJlk=
-github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
-github.com/goccy/go-yaml v1.19.2/go.mod h1:XBurs7gK8ATbW4ZPGKgcbrY1Br56PdM69F7LkFRi1kA=
+github.com/agentable/go-requests v0.1.57 h1:tLTPdCoQyi8JFlKXMApyFbUyVG4vOFGHKlyf4VRyUn4=
+github.com/agentable/go-requests v0.1.57/go.mod h1:qA2giggqBM1VFAR+sdXqsM75ZSIdWXd2l9/leGCCs0E=
 github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
@@ -19,8 +15,6 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/test-go/testify v1.1.4 h1:Tf9lntrKUMHiXQ07qBScBTSA0dhYQlu83hswqelv1iE=
 github.com/test-go/testify v1.1.4/go.mod h1:rH7cfJo/47vWGdi4GPj16x3/t1xGOj2YxzmNQzk2ghU=
-github.com/valyala/bytebufferpool v1.0.0 h1:GqA5TC/0021Y/b9FG4Oi9Mr3q7XYx6KllzawFIhcdPw=
-github.com/valyala/bytebufferpool v1.0.0/go.mod h1:6bBcMArwyJ5K/AmCkWv1jt77kVWyCJ6HpOuEn7z0Csc=
 go.uber.org/mock v0.5.2 h1:LbtPTcP8A5k9WPXj54PPPbjcI4Y6lhyOZXn+VS7wNko=
 go.uber.org/mock v0.5.2/go.mod h1:wLlUxC2vVTPTaE3UD51E0BGOAElKrILxhVSDYQLld5o=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
