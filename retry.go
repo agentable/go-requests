@@ -27,11 +27,18 @@ func LinearBackoffStrategy(initialInterval time.Duration) func(int) time.Duratio
 	}
 }
 
-// ExponentialBackoffStrategy increases the delay exponentially with each retry attempt.
+// ExponentialBackoffStrategy starts at initialInterval for retry zero and
+// multiplies the delay by multiplier for each retry, up to maxBackoffTime.
 func ExponentialBackoffStrategy(initialInterval time.Duration, multiplier float64, maxBackoffTime time.Duration) func(int) time.Duration {
 	return func(attempt int) time.Duration {
-		delay := initialInterval * time.Duration(math.Pow(multiplier, float64(attempt)))
-		return min(delay, maxBackoffTime)
+		if attempt == 0 || initialInterval == 0 || multiplier == 1 {
+			return min(initialInterval, maxBackoffTime)
+		}
+		delay := float64(initialInterval) * math.Pow(multiplier, float64(attempt))
+		if delay >= float64(maxBackoffTime) {
+			return maxBackoffTime
+		}
+		return time.Duration(delay)
 	}
 }
 
@@ -59,7 +66,7 @@ type RetryPolicy struct {
 	Max int
 	// Backoff returns the delay when no Retry-After value applies.
 	Backoff BackoffStrategy
-	// ShouldRetry decides whether an HTTP response should be retried.
+	// ShouldRetry sees every outcome, including the last attempt and Max == 0.
 	ShouldRetry RetryIfFunc
 	// IgnoreRetryAfter makes Backoff authoritative even when Retry-After is present.
 	IgnoreRetryAfter bool

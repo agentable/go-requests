@@ -138,6 +138,10 @@ use `delay, ok := requests.ParseRetryAfter(value, time.Now())`. Zero seconds
 and past dates give a valid zero delay. Invalid or oversized values return
 `ok == false`.
 
+For increasing delays, use
+`requests.ExponentialBackoffStrategy(100*time.Millisecond, 1.5, time.Second)`.
+The first three waits are 100, 150 and 225 ms, with a one-second ceiling.
+
 `NoRetry()` disables client retries for one request.
 If a retry requires resending a one-use body, delivery fails with
 `ErrRequestBodyNotReplayable`. [Retry and delivery](SPECS/41-delivery.md)
@@ -154,7 +158,11 @@ if detail, ok := errors.AsType[*requests.DeliveryError](err); ok {
 	fmt.Println(detail.StatusCode, detail.Attempts, detail.Elapsed)
 }
 if limit, ok := errors.AsType[*requests.ResponseBodyLimitError](err); ok {
-	fmt.Println(limit.ObservedBytes, limit.LimitBytes)
+	if limit.FromContentLength {
+		fmt.Println("server declared", limit.ObservedBytes, "bytes")
+	} else {
+		fmt.Println("read at least", limit.ObservedBytes, "bytes")
+	}
 }
 ```
 
@@ -193,9 +201,14 @@ The stream implements `io.ReadCloser`. Closing `stream.Raw().Body` runs the
 same cleanup. During an upload, keep borrowed files open until close returns.
 A blocked upload read can delay cleanup beyond the request deadline.
 
-The buffered size limit does not apply to streams. For line-oriented data,
-`stream.Lines()` uses a 512 KiB scanner limit and yields read errors. Choose
-one way to read the stream because the scanner can read ahead.
+The buffered size limit does not apply to streams. After checking the status,
+use `data, err := stream.ReadAllLimited(1 << 20)` to read up to 1 MiB from
+the current position. An extra byte returns nil data and an error matching
+`ErrResponseBodyTooLarge`. Close the stream on every path.
+
+For line-oriented data, `stream.Lines()` uses a 512 KiB scanner limit and
+yields read errors. Choose one way to read the stream because the scanner
+can read ahead.
 [Stream ownership](SPECS/23-streaming-api-specs.md)
 
 ## Add a transport or profile

@@ -7,19 +7,26 @@ import (
 	"net"
 )
 
-// ResponseBodyLimitError reports a buffered response that exceeded its
-// request-local byte limit.
+// ResponseBodyLimitError reports the byte limit exceeded by [RequestBuilder.Send]
+// or [StreamResponse.ReadAllLimited].
 type ResponseBodyLimitError struct {
-	// LimitBytes is the request-local maximum passed to MaxResponseBodyBytes.
+	// LimitBytes is the maximum number of bytes allowed for this read.
 	LimitBytes int64
-	// ObservedBytes is the declared response length or the bytes read through
-	// the one-byte overflow probe that proved the response exceeded the limit.
+	// ObservedBytes is the declared length or the number of bytes read,
+	// including the one-byte overflow probe.
 	ObservedBytes int64
+	// FromContentLength is true when Send rejected the declared length
+	// before reading the body.
+	FromContentLength bool
 }
 
-// Error returns a bounded diagnostic containing only byte counts.
+// Error reports the byte counts and the source of the observation.
 func (e *ResponseBodyLimitError) Error() string {
-	return fmt.Sprintf("response body exceeds %d-byte limit (observed %d bytes)", e.LimitBytes, e.ObservedBytes)
+	source := "read at least"
+	if e.FromContentLength {
+		source = "declared"
+	}
+	return fmt.Sprintf("response body exceeds %d-byte limit (%s %d bytes)", e.LimitBytes, source, e.ObservedBytes)
 }
 
 // Unwrap makes ResponseBodyLimitError match ErrResponseBodyTooLarge.
@@ -63,8 +70,8 @@ var (
 	// in full. Wrapped errors carry the I/O cause.
 	ErrResponseReadFailed = errors.New("failed to read response")
 
-	// ErrResponseBodyTooLarge is returned when Send would buffer more bytes
-	// than the request-local response body limit.
+	// ErrResponseBodyTooLarge is returned when Send or ReadAllLimited
+	// encounters a body larger than the supplied limit.
 	ErrResponseBodyTooLarge = errors.New("response body too large")
 
 	// ErrUnsupportedScheme is returned when a proxy URL uses a scheme other

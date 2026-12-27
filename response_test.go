@@ -1257,6 +1257,7 @@ func TestBufferedCustomHeadResponseLimitUsesBodySize(t *testing.T) {
 	limitErr, ok := errors.AsType[*ResponseBodyLimitError](err)
 	require.True(t, ok, "expected a response body limit error, got %v", err)
 	assert.Equal(t, int64(6), limitErr.ObservedBytes)
+	assert.False(t, limitErr.FromContentLength)
 	assert.Equal(t, 1, body.closeCount)
 }
 
@@ -1351,6 +1352,7 @@ func TestBufferedResponseBodyLimit(t *testing.T) {
 		payload       string
 		wantErr       bool
 		wantObserved  int64
+		wantDeclared  bool
 		wantReadBytes int
 	}{
 		{
@@ -1416,6 +1418,16 @@ func TestBufferedResponseBodyLimit(t *testing.T) {
 			contentLength: 10,
 			wantErr:       true,
 			wantObserved:  10,
+			wantDeclared:  true,
+		},
+		{
+			name:          "declared one byte over limit",
+			limitBytes:    4,
+			payload:       "12345",
+			contentLength: 5,
+			wantErr:       true,
+			wantObserved:  5,
+			wantDeclared:  true,
 		},
 		{
 			name:          "chunked oversize",
@@ -1465,6 +1477,13 @@ func TestBufferedResponseBodyLimit(t *testing.T) {
 			if assert.ErrorAs(t, err, &detail) {
 				assert.Equal(t, test.limitBytes, detail.LimitBytes)
 				assert.Equal(t, test.wantObserved, detail.ObservedBytes)
+				assert.Equal(t, test.wantDeclared, detail.FromContentLength)
+				if test.wantDeclared {
+					assert.Zero(t, body.readCount)
+					assert.Contains(t, detail.Error(), "declared")
+				} else {
+					assert.Contains(t, detail.Error(), "read at least")
+				}
 			}
 		})
 	}

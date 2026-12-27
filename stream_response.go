@@ -71,6 +71,17 @@ func (r *StreamResponse) Read(p []byte) (int, error) {
 	return r.body.Read(p)
 }
 
+// ReadAllLimited reads the remaining body from the current position. maxBytes
+// must be positive. If one extra byte is present, it consumes that byte and
+// returns a [ResponseBodyLimitError]. Any error returns nil data. The caller
+// must still [StreamResponse.Close] the stream.
+func (r *StreamResponse) ReadAllLimited(maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		return nil, invalidOptionValue("ReadAllLimited maxBytes")
+	}
+	return readResponseBody(r, 0, maxBytes)
+}
+
 // Lines scans the stream and yields each line or a terminal scanner error.
 // Scanning may read ahead. Use either Lines or Read for a given stream.
 func (r *StreamResponse) Lines() iter.Seq2[[]byte, error] {

@@ -11,6 +11,16 @@ send transfers the stream without pre-reading it or applying the buffered
 response limit. Read errors after handoff do not trigger retries. Keep any
 read error and check `Close` separately, even after EOF.
 
+`ReadAllLimited(maxBytes int64) ([]byte, error)` reads from the current
+position and ignores `Content-Length`. A nonpositive limit returns
+`ErrInvalidConfigValue` without reading. Exactly `maxBytes` followed by EOF
+succeeds. One extra byte proves overflow and stops the read. The resulting
+[`ResponseBodyLimitError`](22-response-api-specs.md#buffered-result) matches
+`ErrResponseBodyTooLarge`, counts that extra byte and has
+`FromContentLength == false`. Other read failures match `ErrResponseReadFailed`
+and preserve safe causes. Any failure returns nil data. The caller still
+owns the stream and must close it.
+
 `Lines() iter.Seq2[[]byte, error]` scans the same stream with `bufio.Scanner`.
 It yields caller-owned line bytes and any terminal scanner error. The scanner
 has a 512 KiB limit and can read ahead, so callers should choose one reading

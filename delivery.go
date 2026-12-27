@@ -312,17 +312,15 @@ func (d *openedDelivery) do() (*http.Response, error) {
 		retry := d.retryPolicy
 
 		var errs []error
-		var resp *http.Response
-		for attempt := range retry.Max + 1 {
+		for attempt := 0; ; attempt++ {
 			if attempt > 0 {
 				if err := resetRequestBody(req); err != nil {
 					return nil, err
 				}
 			}
 
-			var err error
 			d.attempts++
-			resp, err = snap.httpClient.Do(req)
+			resp, err := snap.httpClient.Do(req)
 			if resp != nil {
 				if err != nil {
 					// net/http returns both only for a rejected redirect and has
@@ -340,13 +338,10 @@ func (d *openedDelivery) do() (*http.Response, error) {
 
 			shouldRetry := retry.ShouldRetry(req, resp, err)
 			if !shouldRetry || attempt == retry.Max {
-				if err != nil {
-					if len(errs) > 1 {
-						return resp, errors.Join(errs...)
-					}
-					return resp, diagnosticErr
+				if err != nil && len(errs) > 1 {
+					return resp, errors.Join(errs...)
 				}
-				break
+				return resp, diagnosticErr
 			}
 
 			if !canReplayRequestBody(req) {
@@ -385,8 +380,6 @@ func (d *openedDelivery) do() (*http.Response, error) {
 				return nil, err
 			}
 		}
-
-		return resp, nil
 	})
 
 	for _, mw := range slices.Backward(d.middlewares) {

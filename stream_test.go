@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -380,6 +381,75 @@ func TestDeliveredStreamSeparatesReadAndCloseFailures(t *testing.T) {
 	assert.ErrorIs(t, stream.Close(), closeErr)
 	assert.Equal(t, 1, body.closeCount)
 	assert.Equal(t, 1, calls)
+}
+
+func TestStreamReadAllLimited(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		limit    int64
+		readErr  error
+		wantErr  error
+		wantRead int
+	}{
+		{"negative", -1, nil, ErrInvalidConfigValue, 0},
+		{"zero", 0, nil, ErrInvalidConfigValue, 0},
+		{"exact", 4, nil, nil, 4},
+		{"maximum", math.MaxInt64, nil, nil, 4},
+		{"oversize", 2, nil, ErrResponseBodyTooLarge, 3},
+		{"read canceled", 8, context.Canceled, context.Canceled, 4},
+		{"probe canceled", 4, context.Canceled, context.Canceled, 4},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := &recordingResponseBody{data: []byte("four"), readErr: test.readErr, closeErr: assert.AnError}
+			client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: -1}, nil
+			})))
+			stream, err := client.Get("https://example.test").Retry(RetryPolicy{Max: 1}).SendStream(t.Context())
+			require.NoError(t, err)
+			data, err := stream.ReadAllLimited(test.limit)
+			assert.Equal(t, test.wantRead, body.readBytes)
+			if test.wantErr == nil {
+				require.NoError(t, err)
+				assert.Equal(t, "four", string(data))
+			} else {
+				assert.Nil(t, data)
+				assert.ErrorIs(t, err, test.wantErr)
+				assert.NotErrorIs(t, err, body.closeErr)
+			}
+			if test.limit <= 0 {
+				assert.Zero(t, body.readCount)
+			}
+			if test.readErr != nil {
+				assert.ErrorIs(t, err, ErrResponseReadFailed)
+			}
+			if errors.Is(test.wantErr, ErrResponseBodyTooLarge) {
+				detail, ok := errors.AsType[*ResponseBodyLimitError](err)
+				require.True(t, ok)
+				assert.Equal(t, test.limit, detail.LimitBytes)
+				assert.Equal(t, int64(test.wantRead), detail.ObservedBytes)
+				assert.False(t, detail.FromContentLength)
+			}
+			assert.Zero(t, body.closeCount)
+			assert.ErrorIs(t, stream.Close(), body.closeErr)
+			assert.ErrorIs(t, stream.Close(), body.closeErr)
+			assert.Equal(t, 1, body.closeCount)
+		})
+	}
+}
+
+func TestStreamReadAllLimitedUsesRemainingBytes(t *testing.T) {
+	body := &recordingResponseBody{data: []byte("prefixfour")}
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: 10}, nil
+	})))
+	stream, err := client.Get("https://example.test").SendStream(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, stream.Close()) })
+	_, err = io.CopyN(io.Discard, stream, 6)
+	require.NoError(t, err)
+	data, err := stream.ReadAllLimited(4)
+	require.NoError(t, err)
+	assert.Equal(t, "four", string(data))
 }
 
 func TestStreamKeepsOriginalBodyAfterRawMutation(t *testing.T) {

@@ -14,7 +14,7 @@ normally. The application decides how to handle that status.
 | Failure in middleware, transport, retries, response buffering or upload completion before handoff | Nil response and `*DeliveryError` | Library completes cleanup before returning |
 | Buffered response | `*Response` and nil error | Library has read and closed the transport body |
 | Open stream | `*StreamResponse` and nil error | Caller reads and closes the stream |
-| Read or cleanup failure after stream handoff | Error from `Read`, `Lines` or `Close` | Caller checks both reading and closing, with no retry |
+| Read or cleanup failure after stream handoff | Error from `Read`, `ReadAllLimited`, `Lines` or `Close` | Caller checks both reading and closing, with no retry |
 
 `DeliveryError.StatusCode` is the status of the response returned by the
 delivery layer, or zero when it returned none. A rejected 301 reports 301.
@@ -54,6 +54,7 @@ type RetryPolicy struct {
 
 - `0` means a single transport attempt with no retries.
 - `3` means up to four total attempts.
+- Even `math.MaxInt` allows the initial attempt.
 - A negative value is invalid configuration. Client construction returns
   `ErrInvalidConfigValue`; request-local `Retry` retains the same error and
   returns it from `Send` or `SendStream` before delivery body materialization or
@@ -66,7 +67,10 @@ Client defaults come from `WithRetry(policy)` during construction or cloning. Re
 
 ## Retry Conditions
 
-`RetryIfFunc` decides whether an HTTP response or transport error should be retried. The retry loop calls `ShouldRetry(req, resp, err)` for both response and error outcomes, so custom policies control all retry decisions.
+`RetryIfFunc` decides whether an HTTP response or transport error should be
+retried. The retry loop calls `ShouldRetry(req, resp, err)` for every outcome,
+including the final attempt and the only attempt when `Max` is zero. Once the
+retry budget is spent, the result is final and `Backoff` is skipped.
 
 For a successful HTTP/2 `304 Not Modified`, a positive `ContentLength` describes
 the selected representation. Delivery exposes an empty body to the retry
@@ -103,6 +107,11 @@ The package defines:
 - `JitterBackoffStrategy`
 
 Backoff strategies receive a zero-based retry attempt index. If `RetryPolicy.Backoff` is nil, delivery uses `ConstantBackoffStrategy(1*time.Second)`.
+
+`ExponentialBackoffStrategy` scales the initial duration by the multiplier
+raised to that index. It caps the result before conversion to whole nanoseconds.
+An initial 100 ms with multiplier 1.5 and cap 1 s yields 100, 150 and 225 ms
+for the first three retries.
 
 ## Retry-After Handling
 

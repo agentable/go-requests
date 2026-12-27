@@ -71,54 +71,65 @@ func (r *Response) bufferBody(maxBodyBytes int64, requestMethod string) error {
 	}
 
 	// A HEAD response may declare the size of the selected representation.
-	if requestMethod != http.MethodHead && maxBodyBytes > 0 && r.rawResponse.ContentLength > maxBodyBytes {
+	size := r.rawResponse.ContentLength
+	if requestMethod == http.MethodHead {
+		size = 0
+	}
+	if maxBodyBytes > 0 && size > maxBodyBytes {
 		return &ResponseBodyLimitError{
-			LimitBytes:    maxBodyBytes,
-			ObservedBytes: r.rawResponse.ContentLength,
+			LimitBytes:        maxBodyBytes,
+			ObservedBytes:     size,
+			FromContentLength: true,
 		}
 	}
 
-	// Treat Content-Length as a bounded allocation hint, never a read limit.
+	body, err := readResponseBody(r.rawResponse.Body, size, maxBodyBytes)
+	if err != nil {
+		return err
+	}
+	r.body = body
+	r.rawResponse.Body = io.NopCloser(bytes.NewReader(body))
+	return nil
+}
+
+// readResponseBody uses sizeHint only for allocation. A zero limit is unlimited.
+func readResponseBody(body io.Reader, sizeHint, maxBytes int64) ([]byte, error) {
 	const maxPreallocate = 1 << 20
-	size := r.rawResponse.ContentLength
-	owned := requestMethod != http.MethodHead && size > 0 && size <= maxPreallocate
+	owned := sizeHint > 0 && sizeHint <= maxPreallocate
 	var buf *bytebufferpool.ByteBuffer
 	if owned {
 		// Leave room to read EOF without doubling the buffer when it fills.
-		buf = &bytebufferpool.ByteBuffer{B: make([]byte, 0, size+1)}
+		buf = &bytebufferpool.ByteBuffer{B: make([]byte, 0, sizeHint+1)}
 	} else {
 		buf = getBuffer()
 		defer putBuffer(buf)
 	}
-	body := io.Reader(r.rawResponse.Body)
-	if maxBodyBytes > 0 {
-		body = io.LimitReader(body, maxBodyBytes)
+	source := body
+	if maxBytes > 0 {
+		source = io.LimitReader(body, maxBytes)
 	}
-	readBytes, err := buf.ReadFrom(body)
+	readBytes, err := buf.ReadFrom(source)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrResponseReadFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrResponseReadFailed, safeDeliveryCause(err))
 	}
-	if maxBodyBytes > 0 && readBytes == maxBodyBytes {
-		probeBytes, probeErr := io.CopyN(io.Discard, r.rawResponse.Body, 1)
+	if maxBytes > 0 && readBytes == maxBytes {
+		probeBytes, probeErr := io.CopyN(io.Discard, body, 1)
 		if probeBytes > 0 {
-			return &ResponseBodyLimitError{
-				LimitBytes:    maxBodyBytes,
+			return nil, &ResponseBodyLimitError{
+				LimitBytes:    maxBytes,
 				ObservedBytes: readBytes + probeBytes,
 			}
 		}
 		if probeErr != nil && !errors.Is(probeErr, io.EOF) {
-			return fmt.Errorf("%w: %w", ErrResponseReadFailed, probeErr)
+			return nil, fmt.Errorf("%w: %w", ErrResponseReadFailed, safeDeliveryCause(probeErr))
 		}
 	}
 
-	if owned && readBytes == size {
-		r.body = buf.B
-	} else {
-		// Detach pooled storage and avoid retaining an overstated allocation.
-		r.body = bytes.Clone(buf.B)
+	if owned && readBytes == sizeHint {
+		return buf.B, nil
 	}
-	r.rawResponse.Body = io.NopCloser(bytes.NewReader(r.body))
-	return nil
+	// Detach pooled storage and avoid retaining an overstated allocation.
+	return bytes.Clone(buf.B), nil
 }
 
 // StatusCode returns the HTTP status code of the response.

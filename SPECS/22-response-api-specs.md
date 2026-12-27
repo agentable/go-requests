@@ -27,14 +27,17 @@ and prevents further reads from the original request body before it returns.
 `RequestBuilder.MaxResponseBodyBytes` can bound buffering for one `Send` call.
 Zero means unlimited. When a positive ceiling is exceeded, `Send` closes the
 transport body exactly once and returns no partial `Response`. The error matches
-`ErrResponseBodyTooLarge`; `ResponseBodyLimitError` reports `LimitBytes` and
-`ObservedBytes`. Declared oversize responses may be rejected from
-`Content-Length`. A HEAD response may declare the size of the selected
-representation. For HEAD, the limit applies to bytes read from the returned
-body.
-When the declaration is unusable, `Send` reads up to the limit plus one proof
-byte. Ordinary read failures continue to wrap
-`ErrResponseReadFailed`, including cancellation causes.
+`ErrResponseBodyTooLarge`. A `ResponseBodyLimitError` gives the configured
+`LimitBytes` and explains the source of `ObservedBytes`.
+
+- `FromContentLength` is true only when `Send` rejects an oversized
+  declaration before reading. `ObservedBytes` is the declared length.
+- Otherwise `ObservedBytes` counts bytes read, including one byte beyond the
+  limit. This is a lower bound on the body size. A HEAD response can declare
+  the size of the selected representation, so only bytes read count for HEAD.
+
+Ordinary read failures continue to wrap `ErrResponseReadFailed` and preserve
+cancellation causes.
 
 `Response` has no `Close` method because it owns no live transport resource.
 Caller-owned response-body cleanup belongs exclusively to `StreamResponse`.

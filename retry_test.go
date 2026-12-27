@@ -274,11 +274,70 @@ func TestLinearBackoffStrategy(t *testing.T) {
 }
 
 func TestExponentialBackoffStrategy(t *testing.T) {
-	strategy := ExponentialBackoffStrategy(100*time.Millisecond, 2.0, 5*time.Second)
-	assert.Equal(t, 100*time.Millisecond, strategy(0))
-	assert.Equal(t, 200*time.Millisecond, strategy(1))
-	assert.Equal(t, 400*time.Millisecond, strategy(2))
+	for _, test := range []struct {
+		initial    time.Duration
+		multiplier float64
+		want       []time.Duration
+	}{
+		{100 * time.Millisecond, 1.5, []time.Duration{100 * time.Millisecond, 150 * time.Millisecond, 225 * time.Millisecond}},
+		{500 * time.Millisecond, 2, []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}},
+	} {
+		strategy := ExponentialBackoffStrategy(test.initial, test.multiplier, 30*time.Second)
+		for attempt, want := range test.want {
+			assert.Equal(t, want, strategy(attempt))
+		}
+	}
 
-	// Should cap at maxBackoffTime.
-	assert.Equal(t, 5*time.Second, strategy(10))
+	capped := ExponentialBackoffStrategy(time.Second, 2, 30*time.Second)
+	for _, attempt := range []int{5, 34, math.MaxInt} {
+		assert.Equal(t, 30*time.Second, capped(attempt))
+	}
+	assert.Zero(t, ExponentialBackoffStrategy(0, 2, time.Second)(math.MaxInt))
+}
+
+func TestRetryAttemptLimits(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		max      int
+		status   int
+		attempts int
+	}{
+		{"maximum", math.MaxInt, http.StatusOK, 1},
+		{"disabled", 0, http.StatusTooManyRequests, 1},
+		{"exhausted", 1, http.StatusTooManyRequests, 2},
+	} {
+		for _, method := range []string{"Send", "SendStream"} {
+			t.Run(test.name+"/"+method, func(t *testing.T) {
+				var calls, decisions, backoffs int
+				client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+					calls++
+					return &http.Response{StatusCode: test.status, Body: http.NoBody}, nil
+				})))
+				req := client.Get("https://example.test").Retry(RetryPolicy{
+					Max: test.max,
+					ShouldRetry: func(req *http.Request, resp *http.Response, err error) bool {
+						decisions++
+						return DefaultRetryIf(req, resp, err)
+					},
+					Backoff: func(int) time.Duration {
+						backoffs++
+						return 0
+					},
+				})
+				if method == "Send" {
+					resp, err := req.Send(t.Context())
+					require.NoError(t, err)
+					assert.Equal(t, test.attempts, resp.Attempts())
+				} else {
+					stream, err := req.SendStream(t.Context())
+					require.NoError(t, err)
+					assert.Equal(t, test.attempts, stream.Attempts())
+					require.NoError(t, stream.Close())
+				}
+				assert.Equal(t, test.attempts, calls)
+				assert.Equal(t, calls, decisions)
+				assert.Equal(t, calls-1, backoffs)
+			})
+		}
+	}
 }
