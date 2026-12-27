@@ -318,6 +318,71 @@ func TestDialContextCanRestoreDefaultDialer(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode())
 }
 
+func TestDialTimeoutPreservesActiveDialer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.WithoutCancel(t.Context())
+		parent, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		callsA := 0
+		base := newTestClient(t, WithDialContext(func(context.Context, string, string) (net.Conn, error) {
+			callsA++
+			return nil, assert.AnError
+		}), WithResolver(&net.Resolver{}), WithLocalAddr(&net.TCPAddr{}), WithDialTimeout(time.Second))
+		var callsB int
+		var remaining time.Duration
+		dialB := func(ctx context.Context, _, _ string) (net.Conn, error) {
+			callsB++
+			remaining = 0
+			if deadline, ok := ctx.Deadline(); ok {
+				remaining = time.Until(deadline)
+			}
+			return nil, assert.AnError
+		}
+		input := &http.Transport{DialContext: dialB}
+		owner := &http.Client{Transport: input}
+		checkDial := func(ctx context.Context, client *http.Client, want time.Duration) {
+			t.Helper()
+			before := callsB
+			transport := client.Transport.(*http.Transport)
+			require.NotNil(t, transport.DialContext)
+			_, err := transport.DialContext(ctx, "tcp", "invalid-address")
+			assert.ErrorIs(t, err, assert.AnError)
+			assert.Equal(t, before+1, callsB)
+			assert.Equal(t, want, remaining)
+		}
+		for _, opt := range []Option{WithHTTPClient(owner), WithTransport(input)} {
+			direct := newTestClient(t, opt, WithDialTimeout(2*time.Second))
+			checkDial(ctx, direct.AsHTTPClient(), 2*time.Second)
+			client, err := base.Clone(opt)
+			require.NoError(t, err)
+			checkDial(ctx, client.AsHTTPClient(), 0)
+			for _, timeout := range []time.Duration{3 * time.Second, 2 * time.Second, 4 * time.Second, 0} {
+				client, err = client.Clone(WithDialTimeout(timeout))
+				require.NoError(t, err)
+				checkDial(ctx, client.AsHTTPClient(), timeout)
+			}
+		}
+		client := newTestClient(t, WithDialTimeout(3*time.Second), WithDialContext(dialB))
+		checkDial(ctx, client.AsHTTPClient(), 3*time.Second)
+		checkDial(parent, client.AsHTTPClient(), time.Second)
+		checkDial(ctx, owner, 0)
+		assert.Zero(t, callsA)
+	})
+}
+
+func TestDialTimeoutRequiresContextDialer(t *testing.T) {
+	input := &http.Transport{Dial: func(string, string) (net.Conn, error) { return nil, assert.AnError }} //nolint:staticcheck // A legacy dialer cannot accept a deadline.
+	client, err := New(WithTransport(input), WithDialTimeout(time.Second))
+	assert.ErrorIs(t, err, ErrInvalidConfigValue)
+	assert.Nil(t, client)
+	withoutTimeout := newTestClient(t, WithTransport(input), WithDialTimeout(0))
+	assert.Nil(t, withoutTimeout.AsHTTPClient().Transport.(*http.Transport).DialContext)
+	withDial := newTestClient(t, WithTransport(input), WithDialTimeout(time.Second), WithDialContext((&net.Dialer{}).DialContext))
+	assert.NotNil(t, withDial.AsHTTPClient().Transport.(*http.Transport).DialContext)
+	_, err = New(WithSharedHTTPClient(&http.Client{Transport: input}), WithDialTimeout(time.Second))
+	assert.ErrorIs(t, err, ErrInvalidTransportType)
+}
+
 func TestTransportOptionRejectsNonstandardDefaultTransport(t *testing.T) {
 	previous := http.DefaultTransport
 	http.DefaultTransport = testRoundTripperFunc(func(*http.Request) (*http.Response, error) {

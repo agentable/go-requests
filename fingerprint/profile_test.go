@@ -5,12 +5,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
@@ -265,6 +267,68 @@ func TestConfigureTransportRejectsEmptyHelloID(t *testing.T) {
 	err := ConfigureTransport(&http.Transport{}, utls.ClientHelloID{})
 
 	require.True(t, errors.Is(err, requests.ErrInvalidConfigValue))
+}
+
+func TestConfigureTransportDialOrder(t *testing.T) {
+	legacyErr := errors.New("legacy dial")
+	contextErr := errors.New("context dial")
+	transport := &http.Transport{}
+	require.NoError(t, ConfigureTransport(transport, utls.HelloChrome_Auto))
+	check := func(want error) {
+		t.Helper()
+		conn, err := transport.DialTLSContext(t.Context(), "tcp", "invalid-address")
+		require.Nil(t, conn)
+		require.True(t, errors.Is(err, want), "dial error = %v, want %v", err, want)
+	}
+	transport.Dial = func(string, string) (net.Conn, error) { return nil, legacyErr } //nolint:staticcheck // Exercise legacy fallback.
+	check(legacyErr)
+	transport.DialContext = func(context.Context, string, string) (net.Conn, error) { return nil, contextErr }
+	check(contextErr)
+	for _, conn := range []net.Conn{nil, (*net.TCPConn)(nil)} {
+		transport.DialContext = func(context.Context, string, string) (net.Conn, error) { return conn, nil }
+		check(requests.ErrInvalidConfigValue)
+	}
+}
+
+func TestConfigureTransportHandshakeDeadline(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		timeout time.Duration
+		elapsed time.Duration
+		want    error
+	}{
+		{"after dial", time.Second, 3 * time.Second, context.DeadlineExceeded},
+		{"no extra deadline", 0, 4 * time.Second, context.Canceled},
+		{"caller first", time.Hour, 4 * time.Second, context.Canceled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				timer := time.AfterFunc(4*time.Second, cancel)
+				defer timer.Stop()
+				raw, peer := net.Pipe()
+				defer func() { _ = peer.Close() }()
+				transport := &http.Transport{
+					TLSHandshakeTimeout: test.timeout,
+					DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+						time.Sleep(2 * time.Second)
+						require.NoError(t, ctx.Err())
+						return raw, nil
+					},
+				}
+				require.NoError(t, ConfigureTransport(transport, utls.HelloChrome_Auto))
+				start := time.Now()
+				conn, err := transport.DialTLSContext(ctx, "tcp", "example.test:443")
+				require.Nil(t, conn)
+				require.True(t, errors.Is(err, test.want), "handshake error = %v", err)
+				require.Equal(t, errors.Is(test.want, context.DeadlineExceeded), requests.IsTimeout(err))
+				require.Equal(t, test.elapsed, time.Since(start))
+				_, err = peer.Read(make([]byte, 1))
+				require.True(t, errors.Is(err, io.EOF), "peer read = %v", err)
+			})
+		})
+	}
 }
 
 func TestConfigureTransportCompletesTLSHandshake(t *testing.T) {

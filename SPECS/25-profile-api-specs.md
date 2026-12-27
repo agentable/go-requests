@@ -57,6 +57,12 @@ clone and reapply it after subsequent raw clones. Configuring a raw transport
 before `WithTransport` / `WithHTTPClient` does not create managed rebinding;
 requests clients should use the profile integration instead.
 
+Both paths dial through the active `DialContext`, then `Dial`, then the
+standard dialer. A nil connection returns `ErrInvalidConfigValue`. A positive
+`TLSHandshakeTimeout` starts after dialing succeeds. Zero keeps the caller's
+context as the only handshake limit. A failed or canceled handshake releases
+the connection.
+
 TLS dial-hook scope and callback lifetime boundaries are defined by
 [SPECS/20-client-api-specs.md](20-client-api-specs.md#custom-tls-handshakes).
 

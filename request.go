@@ -412,16 +412,14 @@ func (b *RequestBuilder) Auth(auth AuthMethod) *RequestBuilder {
 	return b
 }
 
-func applyPlanAuthAndHeaders(
-	req *http.Request,
-	plan *requestPlan,
-	generatedContentType string,
-) *http.Request {
+func (d *openedDelivery) applyPlanAuthAndHeaders(req *http.Request, generatedContentType string) *http.Request {
+	plan := d.plan
 	orderedHeaders := cloneOrderedHeaders(plan.orderedHeaders)
 	clientHeaders := headersFromOccurrences(plan.clientMetadata.headers)
 	addHeaderValues(req.Header, clientHeaders, plan.clientOrderedHeaders)
 	if plan.clientAuth != nil {
 		plan.clientAuth.Apply(req)
+		d.trackRawBody(req)
 	}
 
 	requestHeaders := headersFromOccurrences(plan.requestMetadata.headers)
@@ -450,6 +448,7 @@ func applyPlanAuthAndHeaders(
 	}
 	if plan.requestAuth != nil {
 		plan.requestAuth.Apply(req)
+		d.trackRawBody(req)
 	}
 
 	orderedHeaders.syncValues(req.Header)

@@ -85,7 +85,10 @@ usual delivery or caller cleanup.
 
 If `RetryPolicy.ShouldRetry` is nil, delivery uses `DefaultRetryIf`.
 The built-in decision traverses bounded, sanitized causes. A custom
-`ShouldRetry` receives the original error from `http.Client.Do`.
+`ShouldRetry` receives the original error from `http.Client.Do`. A response
+and error together mean the redirect was rejected. The default stops even
+if the redirect callback returned a timeout or connection error. A custom
+policy can explicitly retry this outcome.
 
 `DefaultRetryIf` retries on:
 
@@ -139,11 +142,13 @@ early.
 
 ## Cancellation and Cleanup
 
-The retry loop respects the request context.
+Backoff observes both the original delivery context and the request context
+passed to the final handler by middleware. Cancellation of either stops the
+wait before reopening the body, even when the retry delay is zero.
 
 - If the context is canceled or reaches its deadline during backoff, delivery stops and returns a `DeliveryError` matching `ctx.Err()`.
 - For default streaming multipart, cancellation or timeout stops the library-owned request pipe but cannot interrupt an arbitrary borrowed `FilePart.Body.Read`. `Send` and failed `SendStream` exits wait for producer cleanup, so they may return after the request deadline once the caller unblocks the source.
-- For `Reader` and `SizedReader`, `Send` and failed `SendStream` close the original request body and wait for its active source reads. Successful `SendStream` completes that cleanup at `StreamResponse.Close()`. The wait can extend beyond the request deadline if a source remains blocked.
+- For `Reader` and `SizedReader`, `Send` and failed `SendStream` close the original request body and any authentication replacements once, then wait for active reads. An authentication wrapper can forward `Close` to the original body safely. Successful `SendStream` completes that cleanup at `StreamResponse.Close()`. The wait can extend beyond the request deadline if a source remains blocked.
 - Before sleeping for a retry, any successfully returned response body owned by the retry loop is drained up to 64 KiB and closed.
 - When a retry is selected for a streaming multipart request whose `GetBody` is supplied by middleware, delivery stops the original producer before draining the intermediate response. This does not make the default streaming multipart body replayable.
 - If draining or closing that retry response fails, delivery stops before another transport attempt and returns an error preserving every cleanup cause.

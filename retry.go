@@ -111,15 +111,16 @@ func (p RetryPolicy) delay(attempt int, resp *http.Response) time.Duration {
 }
 
 // DefaultRetryIf retries timeout-classified errors, errors containing
-// *net.OpError, HTTP 408, 429, and 5xx except 501. Deterministic TLS
-// verification failures are not retried by default.
+// *net.OpError, HTTP 408, 429, and 5xx except 501. It stops on a rejected
+// redirect or deterministic TLS verification failure.
 func DefaultRetryIf(_ *http.Request, resp *http.Response, err error) bool {
 	return defaultRetryIf(resp, safeDeliveryCause(err))
 }
 
 func defaultRetryIf(resp *http.Response, err error) bool {
 	if err != nil {
-		if IsCanceled(err) {
+		// Client.Do returns both a response and an error for a rejected redirect.
+		if resp != nil || IsCanceled(err) {
 			return false
 		}
 		return IsTimeout(err) || IsConnectionError(err)

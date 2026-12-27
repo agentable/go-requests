@@ -12,12 +12,15 @@ import (
 	utls "github.com/refraction-networking/utls"
 
 	"github.com/agentable/go-requests"
+	"github.com/agentable/go-requests/internal/tlsdial"
 )
 
 // ConfigureTransport configures transport to use helloID for TLS handshakes.
 // It binds to this exact transport. Apply it after the final Transport.Clone;
 // reapply it on any later clone. For requests clients, use WithProfile after
 // WithTransport or WithHTTPClient so managed clones rebind automatically.
+// It uses DialContext, then Dial, then the standard dialer. A positive
+// TLSHandshakeTimeout starts once dialing succeeds.
 // Fingerprint presets control the supported groups sent in ClientHello; an
 // explicit CurvePreferences value does not override the preset. Use the
 // standard TLS transport when an explicit curve allowlist is required.
@@ -36,32 +39,7 @@ func ConfigureTransport(transport *http.Transport, helloID utls.ClientHelloID) e
 	ensureNextProtos(transport.TLSClientConfig)
 	transport.ForceAttemptHTTP2 = true
 
-	handshake := newTLSHandshake(helloID)
-	transport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		dialContext := transport.DialContext
-		if dialContext == nil {
-			dialer := &net.Dialer{}
-			dialContext = dialer.DialContext
-		}
-		rawConn, err := dialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
-
-		config := &tls.Config{}
-		if transport.TLSClientConfig != nil {
-			config = transport.TLSClientConfig.Clone()
-		}
-		if config.ServerName == "" {
-			config.ServerName, _, _ = net.SplitHostPort(addr)
-		}
-		conn, err := handshake(ctx, rawConn, config)
-		if err != nil {
-			_ = rawConn.Close()
-			return nil, err
-		}
-		return conn, nil
-	}
+	tlsdial.Bind(transport, newTLSHandshake(helloID), requests.ErrInvalidConfigValue)
 	return nil
 }
 

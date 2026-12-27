@@ -157,10 +157,73 @@ func TestRawReaderDeliveryWaitsForSource(t *testing.T) {
 	}
 }
 
-type replaceBodyAuth struct{ body io.ReadCloser }
+type bodyAuth func(*http.Request)
 
-func (a replaceBodyAuth) Apply(req *http.Request) { req.Body = a.body }
-func (replaceBodyAuth) Valid() bool               { return true }
+func (a bodyAuth) Apply(req *http.Request) { a(req) }
+func (a bodyAuth) Valid() bool             { return a != nil }
+
+func TestRawReaderAuthCleanup(t *testing.T) {
+	for _, change := range []string{"replace", "wrap", "replace twice"} {
+		for _, mode := range []string{"Send", "SendStream failure", "SendStream success"} {
+			t.Run(change+"/"+mode, func(t *testing.T) {
+				original := &recordingResponseBody{data: []byte("a")}
+				intermediate := &recordingResponseBody{data: []byte("b")}
+				replacement := &recordingResponseBody{data: []byte("c")}
+				closed := make(chan struct{}, 2)
+				var clientAuth Option
+				if change == "replace twice" {
+					clientAuth = WithAuth(bodyAuth(func(req *http.Request) { req.Body = intermediate }))
+				}
+				client := newTestClient(t, clientAuth, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					data, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					if change == "wrap" {
+						assert.Equal(t, "a", string(data))
+					} else {
+						assert.Equal(t, "c", string(data))
+					}
+					require.NoError(t, req.Body.Close())
+					if mode == "SendStream failure" {
+						return nil, assert.AnError
+					}
+					return &http.Response{Request: req, StatusCode: http.StatusOK, Body: http.NoBody}, nil
+				})))
+				builder := client.Post("https://example.test").SizedReader(original, "text/plain", 1).
+					Auth(bodyAuth(func(req *http.Request) {
+						if change != "wrap" {
+							req.Body = replacement
+						}
+						req.Body = &closeSignalBody{ReadCloser: req.Body, closed: closed}
+					}))
+				switch mode {
+				case "Send":
+					_, err := builder.Send(t.Context())
+					require.NoError(t, err)
+				case "SendStream failure":
+					assert.ErrorIs(t, requireSendFailure(t, builder, "SendStream"), assert.AnError)
+				case "SendStream success":
+					stream, err := builder.SendStream(t.Context())
+					require.NoError(t, err)
+					if change != "wrap" {
+						assert.Zero(t, original.closeCount)
+					}
+					require.NoError(t, stream.Close())
+					require.NoError(t, stream.Close())
+				}
+				assert.Len(t, closed, 1)
+				assert.Equal(t, 1, original.closeCount)
+				if change != "wrap" {
+					assert.Zero(t, original.readCount)
+					assert.Equal(t, 1, replacement.closeCount)
+				}
+				if change == "replace twice" {
+					assert.Zero(t, intermediate.readCount)
+					assert.Equal(t, 1, intermediate.closeCount)
+				}
+			})
+		}
+	}
+}
 
 func TestRawReaderStreamClosesOwnedSourceOnce(t *testing.T) {
 	for _, test := range []struct {
@@ -188,7 +251,7 @@ func TestRawReaderStreamClosesOwnedSourceOnce(t *testing.T) {
 				})))
 				builder := client.Post("https://example.test").NoRetry()
 				if test.replaceBody {
-					builder.SizedReader(strings.NewReader("x"), "text/plain", 1).Auth(replaceBodyAuth{body: source})
+					builder.SizedReader(strings.NewReader("x"), "text/plain", 1).Auth(bodyAuth(func(req *http.Request) { req.Body = source }))
 				} else {
 					builder.SizedReader(source, "text/plain", 1)
 				}

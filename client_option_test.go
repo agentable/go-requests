@@ -1269,6 +1269,40 @@ func TestNew_RejectsNilCookieJar(t *testing.T) {
 	}
 }
 
+func TestHTTPClientCookieJar(t *testing.T) {
+	original := &testCookieJar{}
+	base := newTestClient(t, WithCookieJar(original))
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	for _, option := range []struct {
+		name   string
+		inject func(*http.Client) Option
+	}{
+		{"copied", WithHTTPClient},
+		{"shared", WithSharedHTTPClient},
+	} {
+		t.Run(option.name, func(t *testing.T) {
+			for _, construct := range []func(...Option) (*Client, error){New, base.Clone} {
+				owner := &http.Client{Jar: (*cookiejar.Jar)(nil)}
+				client, err := construct(option.inject(owner))
+				assert.Nil(t, client)
+				assert.ErrorIs(t, err, ErrInvalidConfigValue)
+				assert.Equal(t, (*cookiejar.Jar)(nil), owner.Jar)
+				assert.Same(t, original, base.AsHTTPClient().Jar)
+
+				owner.Jar = nil
+				client, err = construct(option.inject(owner))
+				require.NoError(t, err)
+				assert.Nil(t, client.AsHTTPClient().Jar)
+				owner.Jar = jar
+				client, err = construct(option.inject(owner))
+				require.NoError(t, err)
+				assert.Same(t, jar, client.AsHTTPClient().Jar)
+			}
+		})
+	}
+}
+
 func TestNew_WithSession(t *testing.T) {
 	c := newTestClient(t, WithSession())
 	require.NotNil(t, c.httpClient.Jar)

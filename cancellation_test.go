@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -119,39 +120,82 @@ func TestCancelDuringResponseBody(t *testing.T) {
 
 func TestCancelDuringRetryBackoff(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"3600", "9223372037"} {
-		t.Run(value, func(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		retryAfter string
+		want       error
+		elapsed    time.Duration
+	}{
+		{"caller", "3600", context.Canceled, time.Second},
+		{"caller during backoff", "9223372037", context.Canceled, time.Second},
+		{"child cancellation", "3600", context.Canceled, time.Second},
+		{"child deadline", "3600", context.DeadlineExceeded, time.Second},
+		{"detached child", "3600", context.Canceled, time.Second},
+		{"zero delay", "", context.Canceled, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				body := &recordingResponseBody{data: []byte("retry")}
-				calls := 0
+				var calls, reopens int
 				client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					calls++
+					_ = req.Body.Close()
 					return &http.Response{
 						Request:    req,
 						StatusCode: http.StatusServiceUnavailable,
-						Header:     http.Header{"Retry-After": {value}},
+						Header:     http.Header{"Retry-After": {test.retryAfter}},
 						Body:       body,
 					}, nil
 				})))
 
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				time.AfterFunc(time.Second, cancel)
+				child, stop := context.WithCancel(ctx)
+				defer stop()
+				backoff := ConstantBackoffStrategy(2 * time.Second)
+				switch test.name {
+				case "child cancellation":
+					time.AfterFunc(time.Second, stop)
+				case "child deadline":
+					var release context.CancelFunc
+					child, release = context.WithTimeout(ctx, time.Second)
+					defer release()
+				case "detached child":
+					child = context.WithoutCancel(ctx)
+					time.AfterFunc(time.Second, cancel)
+				case "zero delay":
+					backoff = func(int) time.Duration {
+						stop()
+						return 0
+					}
+				default:
+					child = ctx
+					time.AfterFunc(time.Second, cancel)
+				}
+				builder := client.Post("https://example.test").Text("payload").Retry(RetryPolicy{Max: 1, Backoff: backoff})
+				builder.AddMiddleware(func(next MiddlewareHandlerFunc) MiddlewareHandlerFunc {
+					return func(req *http.Request) (*http.Response, error) {
+						getBody := req.GetBody
+						req.GetBody = func() (io.ReadCloser, error) {
+							reopens++
+							return getBody()
+						}
+						return next(req.WithContext(child))
+					}
+				})
 				start := time.Now()
-				resp, err := client.Get("https://example.test").Retry(RetryPolicy{
-					Max:     1,
-					Backoff: ConstantBackoffStrategy(2 * time.Second),
-				}).Send(ctx)
+				resp, err := builder.Send(ctx)
 
 				require.Error(t, err)
 				assert.Nil(t, resp)
-				assert.ErrorIs(t, err, ctx.Err())
-				assert.True(t, IsCanceled(err))
+				assert.ErrorIs(t, err, test.want)
+				assert.Equal(t, errors.Is(test.want, context.Canceled), IsCanceled(err))
 				detail, ok := errors.AsType[*DeliveryError](err)
 				require.True(t, ok)
 				assert.Zero(t, detail.StatusCode)
 				assert.Equal(t, 1, detail.Attempts)
-				assert.Equal(t, time.Second, time.Since(start))
+				assert.Equal(t, test.elapsed, time.Since(start))
+				assert.Zero(t, reopens)
 				assert.Equal(t, 1, calls)
 				assert.Equal(t, len("retry"), body.readBytes)
 				assert.Equal(t, 1, body.closeCount)

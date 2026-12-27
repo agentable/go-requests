@@ -78,7 +78,7 @@ type openedDelivery struct {
 // before returning, even if middleware stopped the request before dispatch.
 type deliveryCleanup struct {
 	multipartLifecycle *multipartSourceLifecycle
-	rawBody            *deliveryBody
+	rawBodies          []*deliveryBody
 	cancel             context.CancelFunc
 }
 
@@ -193,24 +193,31 @@ func (s *deliverySnapshot) openDelivery(ctx context.Context) (*openedDelivery, e
 		req.GetBody = preparedBody.getBody
 		req.ContentLength = preparedBody.contentLength
 	}
-	req = applyPlanAuthAndHeaders(req, s.plan, preparedBody.contentType)
-	var rawBody *deliveryBody
-	if s.plan.body.kind == requestBodyReader && req.Body != nil && req.Body != http.NoBody {
-		rawBody = &deliveryBody{Reader: req.Body, close: sync.OnceValue(req.Body.Close), reads: &rawBodyReads{}}
-		req.Body = rawBody
-	}
-	if preparedBody.multipartLifecycle != nil {
-		preparedBody.multipartLifecycle.watchContext(req.Context())
-	}
-
-	return &openedDelivery{
-		request:            req,
+	opened := &openedDelivery{
 		deliverySnapshot:   s,
 		multipartLifecycle: preparedBody.multipartLifecycle,
-		rawBody:            rawBody,
 		cancel:             cancel,
 		start:              start,
-	}, nil
+	}
+	opened.trackRawBody(req)
+	opened.request = opened.applyPlanAuthAndHeaders(req, preparedBody.contentType)
+	if opened.multipartLifecycle != nil {
+		opened.multipartLifecycle.watchContext(opened.request.Context())
+	}
+	return opened, nil
+}
+
+// Keep every raw source reachable even if a later auth callback replaces it.
+func (d *openedDelivery) trackRawBody(req *http.Request) {
+	if d.plan.body.kind != requestBodyReader || req.Body == nil || req.Body == http.NoBody {
+		return
+	}
+	if _, tracked := req.Body.(*deliveryBody); tracked {
+		return
+	}
+	body := &deliveryBody{Reader: req.Body, close: sync.OnceValue(req.Body.Close), reads: &rawBodyReads{}}
+	d.rawBodies = append(d.rawBodies, body)
+	req.Body = body
 }
 
 func (d *deliveryCleanup) stopMultipart() {
@@ -220,14 +227,14 @@ func (d *deliveryCleanup) stopMultipart() {
 }
 
 // finish cancels before closing a response that might wait for cancellation.
-// Closing the original request body prevents new reads while active ones exit.
+// Close every upload before waiting so one source can unblock another.
 func (d *deliveryCleanup) finish(body io.Closer) error {
 	d.stopMultipart()
 	if d.cancel != nil {
 		d.cancel()
 	}
-	if d.rawBody != nil {
-		_ = d.rawBody.Close()
+	for _, upload := range slices.Backward(d.rawBodies) {
+		_ = upload.Close()
 	}
 	var err error
 	if body != nil {
@@ -236,8 +243,8 @@ func (d *deliveryCleanup) finish(body io.Closer) error {
 	if d.multipartLifecycle != nil {
 		err = errors.Join(err, d.multipartLifecycle.wait())
 	}
-	if d.rawBody != nil {
-		d.rawBody.reads.active.Wait()
+	for _, upload := range d.rawBodies {
+		upload.reads.active.Wait()
 	}
 	return err
 }
@@ -260,8 +267,8 @@ func (b multipartResponseBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
-// deliveryBody preserves the original close obligation when middleware replaces
-// or wraps req.Body. Closing a wrapper and then the original releases it once.
+// deliveryBody preserves the close obligation when auth or middleware wraps
+// req.Body. Closing a wrapper and then the original releases it once.
 type deliveryBody struct {
 	io.Reader
 	close func() error
@@ -302,7 +309,7 @@ func (d *openedDelivery) do() (*http.Response, error) {
 	req := d.request
 	snap := &d.client
 	ctx := req.Context()
-	originalBody := d.rawBody
+	originalBody, _ := req.Body.(*deliveryBody)
 	if originalBody == nil && req.Body != nil && req.Body != http.NoBody {
 		originalBody = &deliveryBody{Reader: req.Body, close: sync.OnceValue(req.Body.Close)}
 		req.Body = originalBody
@@ -310,6 +317,7 @@ func (d *openedDelivery) do() (*http.Response, error) {
 
 	finalHandler := MiddlewareHandlerFunc(func(template *http.Request) (*http.Response, error) {
 		retry := d.retryPolicy
+		requestCtx := template.Context()
 
 		var errs []error
 		for attempt := 0; ; attempt++ {
@@ -317,7 +325,7 @@ func (d *openedDelivery) do() (*http.Response, error) {
 			// the headers supplied by the builder and middleware.
 			req := template
 			if retry.Max > 0 {
-				req = template.Clone(template.Context())
+				req = template.Clone(requestCtx)
 			}
 			if attempt > 0 {
 				if err := resetRequestBody(req); err != nil {
@@ -371,15 +379,7 @@ func (d *openedDelivery) do() (*http.Response, error) {
 				snap.logger.Infof("Retrying request (attempt %d) after backoff", attempt+1)
 			}
 
-			delay := retry.delay(attempt, resp)
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-			case <-timer.C:
-			}
-			// Cancellation wins even when a zero-delay timer is also ready.
-			if err := ctx.Err(); err != nil {
+			if err := waitForRetry(ctx, requestCtx, retry.delay(attempt, resp)); err != nil {
 				if snap.logger != nil {
 					snap.logger.Errorf("Request canceled or timed out: %v", err)
 				}
@@ -405,6 +405,21 @@ func (d *openedDelivery) do() (*http.Response, error) {
 		}
 	}
 	return resp, err
+}
+
+func waitForRetry(ctx, requestCtx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-requestCtx.Done():
+	case <-timer.C:
+	}
+	// Cancellation wins even when a zero-delay timer is also ready.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return requestCtx.Err()
 }
 
 const maxRetryDrainBytes = 64 << 10

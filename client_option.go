@@ -339,7 +339,8 @@ func WithSharedHTTPClient(httpClient *http.Client) Option {
 
 func withHTTPClient(httpClient *http.Client, sharedPool bool) Option {
 	return func(c *Client) error {
-		if httpClient == nil || (httpClient.Transport != nil && isNilInterface(httpClient.Transport)) {
+		if httpClient == nil || (httpClient.Transport != nil && isNilInterface(httpClient.Transport)) ||
+			(httpClient.Jar != nil && isNilInterface(httpClient.Jar)) {
 			return invalidOptionValue("HTTPClient")
 		}
 		c.setHTTPClient(httpClient, sharedPool)
@@ -347,27 +348,29 @@ func withHTTPClient(httpClient *http.Client, sharedPool bool) Option {
 	}
 }
 
-// WithDialTimeout sets the TCP connection timeout on the underlying transport.
+// WithDialTimeout adds a deadline to the active DialContext. Zero removes
+// the extra deadline. A positive timeout requires a context-aware dialer
+// when the transport supplies a legacy Dial function.
 func WithDialTimeout(d time.Duration) Option {
 	return func(c *Client) error {
 		if err := validateDurationOption("DialTimeout", d); err != nil {
 			return err
 		}
-		return c.applyDialTimeout(d)
+		return c.configureDial(func(cfg *dialConfig) { cfg.dialTimeout = d })
 	}
 }
 
 // WithResolver sets the resolver used by the default transport dialer.
 func WithResolver(resolver *net.Resolver) Option {
 	return func(c *Client) error {
-		return c.applyResolver(resolver)
+		return c.configureDial(func(cfg *dialConfig) { cfg.resolver = resolver })
 	}
 }
 
 // WithDialContext sets the dial function on the underlying transport.
 func WithDialContext(dial func(context.Context, string, string) (net.Conn, error)) Option {
 	return func(c *Client) error {
-		return c.applyDialContext(dial)
+		return c.configureDial(func(cfg *dialConfig) { cfg.dialContext = dial })
 	}
 }
 
@@ -377,7 +380,7 @@ func WithLocalAddr(addr net.Addr) Option {
 		if addr != nil && isNilInterface(addr) {
 			return invalidOptionValue("LocalAddr")
 		}
-		return c.applyLocalAddr(addr)
+		return c.configureDial(func(cfg *dialConfig) { cfg.localAddr = addr })
 	}
 }
 

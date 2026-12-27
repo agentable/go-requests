@@ -95,6 +95,9 @@ copy.
 standard interface and installs it by identity. The jar remains a borrowed
 collaborator; callers own its concurrency safety and lifecycle. `WithSession`
 preserves an existing standard cookie jar instead of replacing it.
+For `WithHTTPClient` and `WithSharedHTTPClient`, a nil `Jar` disables cookie
+storage. Both options borrow a valid jar and reject a typed-nil jar with
+`ErrInvalidConfigValue` during construction or cloning.
 
 Ordered headers preserve caller-specified insertion order as request intent. `HeaderOrder` stores a slice of `HeaderField` values. The first occurrence determines name spelling and position. Later occurrences append their values case-insensitively. Default `net/http` transports preserve header semantics but do not guarantee wire order; wire-order delivery is only guaranteed by transports that explicitly support ordered-header metadata.
 
@@ -118,6 +121,15 @@ Ordered headers preserve caller-specified insertion order as request intent. `He
 - HTTP/2 enablement configures the active `*http.Transport` instead of replacing it, preserving proxy, dialer, resolver, local address, TLS, timeout, and connection-pool settings.
 - Resolver and local-address configuration use `net` package types only.
 - `WithHTTPClient` MUST be applied before transport-mutating options such as `WithProxy` or `WithDialTimeout`, because replacing the client discards earlier transport mutations.
+
+`WithDialTimeout(d)` gives the active `DialContext` an additional deadline
+when `d` is positive. The earlier parent deadline still applies. Repeating
+the option replaces the previous duration, including on a clone. Zero removes
+the extra deadline and preserves the underlying dialer and its own limits.
+A transport with only the legacy `Dial` callback cannot accept a deadline.
+Supply a `DialContext` or construction with a positive timeout returns
+`ErrInvalidConfigValue`. Replacing the client or transport discards earlier
+dialer, resolver, local address and dial timeout settings.
 
 `WithHTTP2()` enables explicit HTTP/2 transport configuration during construction.
 

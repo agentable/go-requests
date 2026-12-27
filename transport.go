@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/net/http2"
+
+	"github.com/agentable/go-requests/internal/tlsdial"
 )
 
 func cloneHTTPClient(client *http.Client, handshake tlsHandshakeFunc, sharedPool bool) *http.Client {
@@ -17,7 +19,7 @@ func cloneHTTPClient(client *http.Client, handshake tlsHandshakeFunc, sharedPool
 	if transport, ok := client.Transport.(*http.Transport); ok && !sharedPool {
 		copied := transport.Clone()
 		if handshake != nil {
-			bindTLSHandshake(copied, handshake)
+			tlsdial.Bind(copied, handshake, ErrInvalidConfigValue)
 		}
 		clone.Transport = copied
 	}
@@ -50,6 +52,7 @@ func (c *Client) ensureTransport() (*http.Transport, error) {
 			return nil, fmt.Errorf("%w: expected default *http.Transport, got %T", ErrInvalidTransportType, http.DefaultTransport)
 		}
 		c.httpClient.Transport = baseline.Clone()
+		c.baseDial = baseline.DialContext
 	}
 	transport, ok := c.httpClient.Transport.(*http.Transport)
 	if !ok {
@@ -64,8 +67,7 @@ func (c *Client) setHTTPClient(httpClient *http.Client, sharedPool bool) {
 	defer c.mu.Unlock()
 
 	c.httpClient = cloneHTTPClient(httpClient, nil, sharedPool)
-	c.sharedPool = sharedPool
-	c.tlsHandshake = nil
+	c.resetTransportConfig(sharedPool)
 }
 
 // setDefaultTransport replaces the underlying transport.
@@ -77,8 +79,16 @@ func (c *Client) setDefaultTransport(transport http.RoundTripper) {
 		transport = standard.Clone()
 	}
 	c.httpClient.Transport = transport
-	c.sharedPool = false
+	c.resetTransportConfig(false)
+}
+
+func (c *Client) resetTransportConfig(sharedPool bool) {
+	c.sharedPool = sharedPool
 	c.tlsHandshake = nil
+	c.dialConfig = dialConfig{}
+	if transport, ok := c.httpClient.Transport.(*http.Transport); ok {
+		c.baseDial = transport.DialContext
+	}
 }
 
 func (c *Client) configureHTTP2() error {
@@ -151,73 +161,41 @@ func (c *Client) applyTransport(fn func(*http.Transport)) error {
 	return nil
 }
 
-func (c *Client) applyDialContextLocked(transport *http.Transport) {
-	if c.dialContext != nil {
-		transport.DialContext = c.dialContext
-		return
-	}
-	if c.dialTimeout == 0 && c.resolver == nil && c.localAddr == nil {
-		transport.DialContext = nil
-		return
-	}
-	dialer := &net.Dialer{
-		Timeout:   c.dialTimeout,
-		Resolver:  c.resolver,
-		LocalAddr: c.localAddr,
-	}
-	transport.DialContext = dialer.DialContext
+type dialContextFunc func(context.Context, string, string) (net.Conn, error)
+
+// Keep the original dialer separate so changing a timeout never stacks deadlines.
+type dialConfig struct {
+	baseDial    dialContextFunc
+	dialContext dialContextFunc
+	dialTimeout time.Duration
+	resolver    *net.Resolver
+	localAddr   net.Addr
 }
 
-func (c *Client) applyDialTimeout(d time.Duration) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.dialTimeout = d
-	transport, err := c.ensureTransport()
-	if err != nil {
-		return err
-	}
-	c.applyDialContextLocked(transport)
-	return nil
-}
-
-func (c *Client) applyResolver(resolver *net.Resolver) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.resolver = resolver
-	transport, err := c.ensureTransport()
-	if err != nil {
-		return err
-	}
-	c.applyDialContextLocked(transport)
-	return nil
-}
-
-func (c *Client) applyDialContext(dial func(context.Context, string, string) (net.Conn, error)) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.dialContext = dial
-	transport, err := c.ensureTransport()
-	if err != nil {
-		return err
-	}
-	c.applyDialContextLocked(transport)
-	return nil
-}
-
-func (c *Client) applyLocalAddr(addr net.Addr) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.localAddr = addr
-	transport, err := c.ensureTransport()
-	if err != nil {
-		return err
-	}
-	c.applyDialContextLocked(transport)
-	return nil
+func (c *Client) configureDial(update func(*dialConfig)) error {
+	return c.applyTransport(func(transport *http.Transport) {
+		update(&c.dialConfig)
+		dial := c.dialContext
+		if dial == nil {
+			dial = c.baseDial
+			if c.resolver != nil || c.localAddr != nil {
+				dial = (&net.Dialer{Resolver: c.resolver, LocalAddr: c.localAddr}).DialContext
+			}
+		}
+		timeout := c.dialTimeout
+		if timeout == 0 || (dial == nil && transport.Dial != nil) { //nolint:staticcheck // Keep legacy Dial until final validation.
+			transport.DialContext = dial
+			return
+		}
+		if dial == nil {
+			dial = (&net.Dialer{}).DialContext
+		}
+		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			return dial(ctx, network, addr)
+		}
+	})
 }
 
 type tlsHandshakeFunc func(context.Context, net.Conn, *tls.Config) (net.Conn, error)
@@ -230,55 +208,7 @@ func (c *Client) setTLSHandshake(handshake tlsHandshakeFunc) error {
 		return err
 	}
 	c.tlsHandshake = handshake
-	bindTLSHandshake(transport, handshake)
-	return nil
-}
-
-func bindTLSHandshake(transport *http.Transport, handshake tlsHandshakeFunc) {
 	transport.DialTLS = nil //nolint:staticcheck // Clearing both hooks prevents fallback to an old TLS dialer.
-	transport.DialTLSContext = nil
-	if handshake == nil {
-		return
-	}
-	transport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		dial := transport.DialContext
-		legacyDial := transport.Dial //nolint:staticcheck // Preserve net/http dial precedence for an injected transport.
-		if dial == nil && legacyDial != nil {
-			dial = func(_ context.Context, network, addr string) (net.Conn, error) { return legacyDial(network, addr) }
-		}
-		if dial == nil {
-			dial = (&net.Dialer{}).DialContext
-		}
-		raw, err := dial(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
-		if isNilInterface(raw) {
-			return nil, invalidOptionValue("TLSHandshake dial connection")
-		}
-		config := cloneTLSConfig(transport.TLSClientConfig)
-		if config == nil {
-			config = &tls.Config{}
-		}
-		if config.ServerName == "" {
-			config.ServerName, _, _ = net.SplitHostPort(addr)
-		}
-		if timeout := transport.TLSHandshakeTimeout; timeout > 0 {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, timeout)
-			defer cancel()
-		}
-		conn, err := handshake(ctx, raw, config)
-		if err == nil {
-			err = ctx.Err()
-		}
-		if err == nil && isNilInterface(conn) {
-			err = invalidOptionValue("TLSHandshake connection")
-		}
-		if err != nil {
-			_ = raw.Close()
-			return nil, err
-		}
-		return conn, nil
-	}
+	tlsdial.Bind(transport, handshake, ErrInvalidConfigValue)
+	return nil
 }

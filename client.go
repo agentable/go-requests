@@ -1,10 +1,8 @@
 package requests
 
 import (
-	"context"
 	"crypto/tls"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -34,11 +32,8 @@ type Client struct {
 	yamlEncoder    Encoder
 	yamlDecoder    Decoder
 	logger         Logger
-	dialTimeout    time.Duration
-	resolver       *net.Resolver
-	localAddr      net.Addr
-	dialContext    func(context.Context, string, string) (net.Conn, error)
 	auth           AuthMethod
+	dialConfig
 }
 
 type clientSnapshot struct {
@@ -98,6 +93,10 @@ func (c *Client) validate() error {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
+	transport, standardTransport := c.httpClient.Transport.(*http.Transport)
+	if standardTransport && c.dialTimeout > 0 && transport.DialContext == nil {
+		return fmt.Errorf("%w: DialTimeout requires DialContext on a transport with Dial", ErrInvalidConfigValue)
+	}
 	if c.baseURL == "" {
 		return nil
 	}
@@ -115,7 +114,6 @@ func (c *Client) validate() error {
 		return fmt.Errorf("%w: BaseURL query: %w", ErrInvalidConfigValue, err)
 	}
 
-	_, standardTransport := c.httpClient.Transport.(*http.Transport)
 	if c.httpClient.Transport == nil || standardTransport {
 		scheme := strings.ToLower(baseURL.Scheme)
 		if scheme != "http" && scheme != "https" {
@@ -154,10 +152,7 @@ func (c *Client) clone() *Client {
 		yamlEncoder:    c.yamlEncoder,
 		yamlDecoder:    c.yamlDecoder,
 		logger:         c.logger,
-		dialTimeout:    c.dialTimeout,
-		resolver:       c.resolver,
-		localAddr:      c.localAddr,
-		dialContext:    c.dialContext,
+		dialConfig:     c.dialConfig,
 		auth:           c.auth,
 	}
 	clone.httpClient = cloneHTTPClient(c.httpClient, c.tlsHandshake, c.sharedPool)

@@ -91,6 +91,56 @@ func TestDefaultRetryCancellationStopsDelivery(t *testing.T) {
 	assert.Equal(t, int32(1), attempts.Load())
 }
 
+func TestDefaultRetryStopsAtRejectedRedirect(t *testing.T) {
+	private := errors.New("private-policy")
+	for _, test := range []struct {
+		name  string
+		veto  error
+		cause error
+	}{
+		{"timeout", context.DeadlineExceeded, context.DeadlineExceeded},
+		{"network", &net.OpError{Op: "private-operation", Err: private}, private},
+	} {
+		for _, mode := range []string{"Send", "SendStream"} {
+			t.Run(test.name+"/"+mode, func(t *testing.T) {
+				var calls, backoffs int
+				body := &recordingResponseBody{data: []byte("redirect")}
+				owner := &http.Client{
+					CheckRedirect: func(*http.Request, []*http.Request) error { return test.veto },
+					Transport: testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+						calls++
+						require.NoError(t, req.Body.Close())
+						return &http.Response{
+							Request:    req,
+							StatusCode: http.StatusFound,
+							Header:     http.Header{"Location": {"/private-location"}},
+							Body:       body,
+						}, nil
+					}),
+				}
+				backoff := func(int) time.Duration {
+					backoffs++
+					return 0
+				}
+				builder := newTestClient(t, WithHTTPClient(owner)).Post("https://example.test/private-source").
+					Text("payload").Retry(RetryPolicy{Max: 1, Backoff: backoff})
+				err := requireSendFailure(t, builder, mode)
+				detail, ok := errors.AsType[*DeliveryError](err)
+				require.True(t, ok)
+				assert.ErrorIs(t, err, test.cause)
+				assert.NotContains(t, detail.Unwrap().Error(), "private-")
+				assert.Equal(t, http.StatusFound, detail.StatusCode)
+				assert.Equal(t, 1, detail.Attempts)
+				assert.Equal(t, 1, calls)
+				assert.Equal(t, 1, body.closeCount)
+				assert.Zero(t, backoffs)
+				assert.False(t, DefaultRetryIf(nil, &http.Response{StatusCode: http.StatusFound}, test.veto))
+				assert.True(t, DefaultRetryIf(nil, nil, test.veto))
+			})
+		}
+	}
+}
+
 func TestDefaultRetryIfClassifiesResponses(t *testing.T) {
 	tests := []struct {
 		name   string
