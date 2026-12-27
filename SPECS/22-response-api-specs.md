@@ -101,6 +101,12 @@ The default JSON decoder requires a single JSON value with optional surrounding
 whitespace. It rejects additional values or trailing non-whitespace data and
 preserves reader errors. Custom JSON decoders retain their own decoding policy.
 
+For integer IDs such as `9007199254740993`, decode into a field of type
+`uint64` if the wire values fit. A `float64` can round the ID. The transport
+body is already closed if decoding fails. Use `errors.AsType` to inspect a
+`*json.SemanticError` from `encoding/json/v2` for a type mismatch.
+For a sequence of values, [decode the live stream](23-streaming-api-specs.md#reading).
+
 If `Decode` cannot match a supported content type, it returns `ErrUnsupportedContentType`.
 
 > **Why**: A returned response is the result of one dispatch snapshot. Later

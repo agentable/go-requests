@@ -14,6 +14,13 @@ Reads preserve the byte count and exact `io.EOF` sentinel. Read and close
 failures expose safe causes for `errors.Is` and withhold private transport
 and upload error text, including through `Raw().Body` and `Lines`.
 
+For a sequence of JSON values, create one `jsontext.NewDecoder(stream)`
+and call `json.UnmarshalDecode` from `encoding/json/v2` once per value.
+Count a value only after decoding succeeds. At a clean end the next call
+returns `io.EOF`. On interruption, keep the count of values already delivered
+and check the underlying error with `errors.Is`. Replaying the whole request
+can duplicate those values. Close the stream even if you stop after one value.
+
 `ReadAllLimited(maxBytes int64) ([]byte, error)` reads from the current
 position and ignores `Content-Length`. A nonpositive limit returns
 `ErrInvalidConfigValue` without reading. Exactly `maxBytes` followed by EOF

@@ -3,6 +3,7 @@ package requests
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -1152,7 +1153,7 @@ func TestBufferedResponseLimitProbePreservesReadError(t *testing.T) {
 }
 
 func TestBufferedResponseClosesBodyAfterSuccessfulRead(t *testing.T) {
-	payload := []byte(`{"message":"hello"}`)
+	payload := []byte(`{"id":9007199254740993}`)
 	closeErr := errors.New("response close failed")
 	body := &recordingResponseBody{data: bytes.Clone(payload), closeErr: closeErr}
 	httpClient := &http.Client{Transport: testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
@@ -1174,9 +1175,11 @@ func TestBufferedResponseClosesBodyAfterSuccessfulRead(t *testing.T) {
 	assert.Equal(t, payload, resp.Bytes())
 	assert.Equal(t, string(payload), resp.String())
 
-	var decoded map[string]string
+	var decoded map[string]uint64
 	require.NoError(t, resp.Decode(&decoded))
-	assert.Equal(t, map[string]string{"message": "hello"}, decoded)
+	assert.Equal(t, map[string]uint64{"id": 9007199254740993}, decoded)
+	_, ok := errors.AsType[*json.SemanticError](resp.DecodeJSON(&map[string]bool{}))
+	assert.True(t, ok, "decoding into the wrong type must preserve the JSON error")
 	rawBody, err := io.ReadAll(resp.Raw().Body)
 	require.NoError(t, err)
 	assert.Equal(t, payload, rawBody)

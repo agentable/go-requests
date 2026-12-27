@@ -3,6 +3,8 @@ package requests
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -386,6 +388,37 @@ func TestDeliveredStreamSeparatesReadAndCloseFailures(t *testing.T) {
 	assertRedactedCauses(t, err, "private-stream")
 	assert.Equal(t, 1, body.closeCount)
 	assert.Equal(t, 1, calls)
+}
+
+func TestStreamJSONProgress(t *testing.T) {
+	t.Parallel()
+
+	body := &recordingResponseBody{data: []byte("9007199254740993\n9007199254740995\n"), readErr: context.Canceled}
+	calls := 0
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})))
+	stream, err := client.Get("https://example.test").Retry(RetryPolicy{Max: 1}).SendStream(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, stream.Close())
+		assert.Equal(t, 1, body.closeCount)
+	})
+
+	decoder := jsontext.NewDecoder(stream)
+	var ids []uint64
+	for {
+		var id uint64
+		if err := json.UnmarshalDecode(decoder, &id); err != nil {
+			assert.ErrorIs(t, err, context.Canceled)
+			break
+		}
+		ids = append(ids, id)
+	}
+	assert.Equal(t, []uint64{9007199254740993, 9007199254740995}, ids)
+	assert.Equal(t, 1, calls)
+	assert.Zero(t, body.closeCount)
 }
 
 func TestStreamTerminalReadPreservesData(t *testing.T) {
