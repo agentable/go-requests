@@ -11,11 +11,10 @@ import (
 	"github.com/test-go/testify/require"
 
 	"github.com/agentable/go-requests"
-	"github.com/agentable/go-requests/yamlcodec"
 )
 
 type codecFixture struct {
-	Name string `json:"name" xml:"name" yaml:"name"`
+	Name string `json:"name" xml:"name"`
 }
 
 var errCodecRead = errors.New("codec read failed")
@@ -30,7 +29,6 @@ func TestCodecEncodeDefaultMarshalers(t *testing.T) {
 	}{
 		{name: "json", encoder: &requests.JSONEncoder{}, want: `{"name":"Jane"}`},
 		{name: "xml", encoder: &requests.XMLEncoder{}, want: `<codecFixture><name>Jane</name></codecFixture>`},
-		{name: "yaml", encoder: &yamlcodec.Encoder{}, want: "name: Jane\n"},
 	}
 
 	for _, tc := range tests {
@@ -57,7 +55,6 @@ func TestCodecEncodeWrapsMarshalErrors(t *testing.T) {
 	}{
 		{name: "json", encoder: &requests.JSONEncoder{}},
 		{name: "xml", encoder: &requests.XMLEncoder{}},
-		{name: "yaml", encoder: &yamlcodec.Encoder{}},
 	}
 
 	for _, tc := range tests {
@@ -80,7 +77,6 @@ func TestCodecDecodeDefaultUnmarshalers(t *testing.T) {
 	}{
 		{name: "json", decoder: &requests.JSONDecoder{}, body: `{"name":"Jane"}`},
 		{name: "xml", decoder: &requests.XMLDecoder{}, body: `<codecFixture><name>Jane</name></codecFixture>`},
-		{name: "yaml", decoder: &yamlcodec.Decoder{}, body: "name: Jane\n"},
 	}
 
 	for _, tc := range tests {
@@ -104,7 +100,6 @@ func TestCodecDecodeReadErrors(t *testing.T) {
 	}{
 		{name: "json", decoder: &requests.JSONDecoder{}},
 		{name: "xml", decoder: &requests.XMLDecoder{}},
-		{name: "yaml", decoder: &yamlcodec.Decoder{}},
 	}
 
 	for _, tc := range tests {
@@ -136,7 +131,6 @@ func TestCodecDecodeUnmarshalErrors(t *testing.T) {
 	}{
 		{name: "json", decoder: &requests.JSONDecoder{}, body: `{`},
 		{name: "xml", decoder: &requests.XMLDecoder{}, body: `<`},
-		{name: "yaml", decoder: &yamlcodec.Decoder{}, body: `:`},
 	}
 
 	for _, tc := range tests {

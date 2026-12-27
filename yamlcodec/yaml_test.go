@@ -1,12 +1,16 @@
 package yamlcodec_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
@@ -15,6 +19,36 @@ import (
 	"github.com/agentable/go-requests"
 	"github.com/agentable/go-requests/yamlcodec"
 )
+
+func TestDefaultCodec(t *testing.T) {
+	t.Parallel()
+
+	input := map[string]string{"name": "Jane"}
+	reader, err := (&yamlcodec.Encoder{}).Encode(input)
+	require.NoError(t, err)
+	_, requiresClose := reader.(io.Closer)
+	assert.False(t, requiresClose)
+	body, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.Equal(t, "name: Jane\n", string(body))
+
+	var got map[string]string
+	require.NoError(t, (&yamlcodec.Decoder{}).Decode(bytes.NewReader(body), &got))
+	assert.Equal(t, input, got)
+}
+
+func TestDefaultCodecErrors(t *testing.T) {
+	t.Parallel()
+
+	_, err := (&yamlcodec.Encoder{}).Encode(make(chan string))
+	assert.ErrorIs(t, err, requests.ErrEncodingFailed)
+
+	var got map[string]string
+	decoder := &yamlcodec.Decoder{}
+	readErr := errors.New("read failed")
+	assert.ErrorIs(t, decoder.Decode(iotest.ErrReader(readErr), &got), readErr)
+	assert.Error(t, decoder.Decode(strings.NewReader(":"), &got))
+}
 
 func TestWithYAMLEncoder(t *testing.T) {
 	// Define a test schema
