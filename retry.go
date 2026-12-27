@@ -4,10 +4,9 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
-
-	"github.com/agentable/go-retry/retryhttp"
 )
 
 // BackoffStrategy defines a function that returns the delay before the next retry.
@@ -102,8 +101,10 @@ func (p RetryPolicy) shouldRetry(req *http.Request, resp *http.Response, err, di
 func (p RetryPolicy) delay(attempt int, resp *http.Response) time.Duration {
 	if !p.IgnoreRetryAfter && resp != nil &&
 		(resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
-		if delay, ok := ParseRetryAfter(retryhttp.RetryAfterValue(resp.Header), time.Now()); ok {
-			return delay
+		if values := resp.Header.Values("Retry-After"); len(values) == 1 {
+			if delay, ok := ParseRetryAfter(values[0], time.Now()); ok {
+				return delay
+			}
 		}
 	}
 	return p.Backoff(attempt)
@@ -127,22 +128,36 @@ func defaultRetryIf(resp *http.Response, err error) bool {
 	if resp == nil {
 		return false
 	}
-	return retryhttp.RetryableStatus(resp.StatusCode)
+	status := resp.StatusCode
+	return status == http.StatusRequestTimeout ||
+		status == http.StatusTooManyRequests ||
+		(status >= 500 && status < 600 && status != http.StatusNotImplemented)
 }
 
 // ParseRetryAfter parses one Retry-After value as unsigned decimal seconds or
 // an HTTP date relative to now. Zero seconds and dates at or before now return
 // (0, true). Invalid values and delays that exceed [time.Duration] return (0, false).
 func ParseRetryAfter(value string, now time.Time) (time.Duration, bool) {
-	if delay, ok := retryhttp.ParseRetryAfter(value, now); ok || value == "" {
-		return delay, ok
-	}
-
-	// An elapsed HTTP date overrides local backoff here. Validate it at its
-	// own instant because ParseTime also accepts malformed fractional seconds.
-	when, err := http.ParseTime(strings.Trim(value, " \t"))
-	if err != nil || !when.Before(now) {
+	value = strings.Trim(value, " \t")
+	if value == "" {
 		return 0, false
 	}
-	return retryhttp.ParseRetryAfter(value, when)
+	if value[0] >= '0' && value[0] <= '9' {
+		seconds, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || seconds > uint64(math.MaxInt64/time.Second) {
+			return 0, false
+		}
+		return time.Duration(seconds) * time.Second, true
+	}
+
+	// ParseTime accepts fractional seconds, even .000. HTTP dates have
+	// whole seconds and allow a comma only before the time of day.
+	if _, clock, ok := strings.Cut(value, ":"); ok && strings.ContainsAny(clock, ".,") {
+		return 0, false
+	}
+	when, err := http.ParseTime(value)
+	if err != nil || when.After(now.Add(math.MaxInt64)) {
+		return 0, false
+	}
+	return max(when.Sub(now), 0), true
 }

@@ -128,9 +128,7 @@ for the first three retries.
 `ParseRetryAfter(value string, now time.Time) (time.Duration, bool)` parses
 one header value without reading the clock or deciding whether to retry.
 It trims surrounding spaces and tabs, then accepts unsigned decimal seconds
-or an HTTP date with whole seconds. The `go-retry/retryhttp` package owns
-field selection, syntax, overflow checks and transient HTTP status codes.
-Delivery treats a valid elapsed date as permission to skip local backoff.
+or an HTTP date with whole seconds. Dates are relative to `now`.
 Zero seconds and dates at or before `now` return `0, true`. Malformed values
 and delays beyond `time.Duration` return `0, false`. For example, 9,223,372,036
 whole seconds fit and 9,223,372,037 overflow.

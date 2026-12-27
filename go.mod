@@ -3,7 +3,6 @@ module github.com/agentable/go-requests
 go 1.27.5
 
 require (
-	github.com/agentable/go-retry v0.2.21
 	github.com/goccy/go-yaml v1.19.2
 	github.com/google/go-cmp v0.7.0
 	github.com/google/go-querystring v1.2.0
@@ -16,3 +15,5 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
+
+retract v0.1.61 // Requires a dependency unavailable to public consumers.
