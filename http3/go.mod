@@ -3,7 +3,7 @@ module github.com/agentable/go-requests/http3
 go 1.27.5
 
 require (
-	github.com/agentable/go-requests v0.1.54
+	github.com/agentable/go-requests v0.1.55
 	github.com/google/go-cmp v0.7.0
 	github.com/quic-go/quic-go v0.67.0
 	github.com/test-go/testify v1.1.4
