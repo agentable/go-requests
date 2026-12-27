@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentable/go-orderedobject"
 	"github.com/stretchr/testify/assert"
 	"github.com/test-go/testify/require"
 )
 
 func TestRequestPreparationOrderedHeadersAndContentTypeDisclosure(t *testing.T) {
-	ordered := orderedobject.New[[]string]().
-		Set(":authority", []string{"example.test"}).
-		Set("X-Ordered", []string{"private-ordered"})
+	ordered := HeaderOrder{
+		{Key: ":authority", Values: []string{"example.test"}},
+		{Key: "X-Ordered", Values: []string{"private-ordered"}},
+	}
 
 	generated, err := newTestClient(t).Post("https://example.test").
 		TextValue(Public("approved")).
@@ -438,9 +438,9 @@ func TestRequestPreparationChecksContextInsideValueGroups(t *testing.T) {
 
 	t.Run("ordered header values", func(t *testing.T) {
 		ctx := &stepCancelContext{cancelAfter: 3}
-		ordered := orderedobject.New[[]string]().Set("X-Many", make([]string, 64))
+		ordered := HeaderOrder{{Key: "X-Many", Values: make([]string, 128)}}
 		semantic := map[string]PreparedHeader{
-			"x-many": {name: "X-Many", values: make([]PreparedString, 64)},
+			"x-many": {name: "X-Many", values: make([]PreparedString, 128)},
 		}
 		_, err := projectPreparedOrderedHeaders(ctx, ordered, semantic)
 		assert.ErrorIs(t, err, context.Canceled)
@@ -719,9 +719,10 @@ func assertRequestPlanParity(t *testing.T, facts, delivery *requestPlan) {
 }
 
 func parityBuilder(client *Client) *RequestBuilder {
-	ordered := orderedobject.New[[]string]().
-		Set(":authority", []string{"private-ordered-authority"}).
-		Set("X-Ordered", []string{"private-ordered-value"})
+	ordered := HeaderOrder{
+		{Key: ":authority", Values: []string{"private-ordered-authority"}},
+		{Key: "X-Ordered", Values: []string{"private-ordered-value"}},
+	}
 
 	return client.RequestValue(http.MethodPost, Public("/items")).
 		Query("private", "private-query").
@@ -777,7 +778,7 @@ func assertHeaderPlanParity(t *testing.T, facts *requestPlan, prepared []Prepare
 
 func assertOrderedHeaderFactsParity(
 	t *testing.T,
-	facts *orderedobject.Object[[]string],
+	facts HeaderOrder,
 	prepared []PreparedHeader,
 ) {
 	t.Helper()
@@ -785,11 +786,10 @@ func assertOrderedHeaderFactsParity(
 		assert.Empty(t, prepared)
 		return
 	}
-	entries := facts.Entries()
-	require.Len(t, prepared, len(entries))
-	for i, entry := range entries {
+	require.Len(t, prepared, len(facts))
+	for i, entry := range facts {
 		assert.Equal(t, entry.Key, prepared[i].name)
-		assert.Len(t, prepared[i].values, len(entry.Value))
+		assert.Len(t, prepared[i].values, len(entry.Values))
 	}
 }
 

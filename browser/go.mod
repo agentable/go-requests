@@ -3,12 +3,12 @@ module github.com/agentable/go-requests/browser
 go 1.27.5
 
 require (
-	github.com/agentable/go-orderedobject v0.3.16
 	github.com/agentable/go-requests v0.1.56
 	github.com/test-go/testify v1.1.4
 )
 
 require (
+	github.com/agentable/go-orderedobject v0.3.16 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect

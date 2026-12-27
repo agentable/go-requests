@@ -95,7 +95,7 @@ parameters do not change the match and substrings are not matches.
 
 - `DecodeJSON` uses the JSON decoder captured when `Send` dispatched the request.
 - `DecodeXML` uses the XML decoder captured when `Send` dispatched the request.
-- `DecodeYAML` uses the YAML decoder captured when `Send` dispatched the request.
+- `DecodeYAML` and automatic YAML decoding require `WithYAMLDecoder`. Without a decoder, they return `ErrUnsupportedContentType`. Media type detection works independently.
 
 The default JSON decoder requires a single JSON value with optional surrounding
 whitespace. It rejects additional values or trailing non-whitespace data and

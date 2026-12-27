@@ -65,7 +65,7 @@ headers through client auth, request headers, and request auth. Each later
 layer replaces same-name values case-insensitively. A request-local append to
 a defaulted header wins with the request-local values.
 
-`OrderedHeaders` takes an `orderedobject.Object[[]string]` of names and all
+`OrderedHeaders` takes a `HeaderOrder` slice of names and all
 values. Its insertion order is transport intent. Every request-local header
 mutation, including generated `Content-Type` and owner-aware setters, keeps the
 intent synchronized. After auth and cookie precedence, existing non-pseudo

@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"time"
-
-	"github.com/agentable/go-orderedobject"
 )
 
 // Option configures a Client during construction.
@@ -121,7 +119,7 @@ func WithHeaders(headers http.Header) Option {
 }
 
 // WithOrderedHeaders sets ordered default headers on the client.
-func WithOrderedHeaders(headers *orderedobject.Object[[]string]) Option {
+func WithOrderedHeaders(headers HeaderOrder) Option {
 	return func(c *Client) error {
 		c.setDefaultOrderedHeaders(headers)
 		return nil
@@ -328,11 +326,23 @@ func WithHTTP2() Option {
 // When combined with transport-modifying options (WithProxy, WithDialTimeout, etc.),
 // place WithHTTPClient first since it replaces the entire http.Client.
 func WithHTTPClient(httpClient *http.Client) Option {
+	return withHTTPClient(httpClient, false)
+}
+
+// WithSharedHTTPClient copies the client and borrows its transport, including
+// the connection pool. Clones reuse the same pool. The caller owns its lifetime.
+// Configure the transport before sharing it. Options that would mutate it fail
+// with [ErrInvalidTransportType] until another transport or client replaces it.
+func WithSharedHTTPClient(httpClient *http.Client) Option {
+	return withHTTPClient(httpClient, true)
+}
+
+func withHTTPClient(httpClient *http.Client, sharedPool bool) Option {
 	return func(c *Client) error {
 		if httpClient == nil || (httpClient.Transport != nil && isNilInterface(httpClient.Transport)) {
 			return invalidOptionValue("HTTPClient")
 		}
-		c.setHTTPClient(httpClient)
+		c.setHTTPClient(httpClient, sharedPool)
 		return nil
 	}
 }

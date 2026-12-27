@@ -12,9 +12,9 @@ import (
 	"golang.org/x/net/http2"
 )
 
-func cloneHTTPClient(client *http.Client, handshake tlsHandshakeFunc) *http.Client {
+func cloneHTTPClient(client *http.Client, handshake tlsHandshakeFunc, sharedPool bool) *http.Client {
 	clone := *client
-	if transport, ok := client.Transport.(*http.Transport); ok {
+	if transport, ok := client.Transport.(*http.Transport); ok && !sharedPool {
 		copied := transport.Clone()
 		if handshake != nil {
 			bindTLSHandshake(copied, handshake)
@@ -26,13 +26,14 @@ func cloneHTTPClient(client *http.Client, handshake tlsHandshakeFunc) *http.Clie
 
 // CloseIdleConnections closes idle connections in the client's own standard
 // transport. It leaves active requests, the shared default transport and
-// borrowed custom transports alone. The client remains usable.
+// borrowed transports alone. The client remains usable.
 func (c *Client) CloseIdleConnections() {
 	c.mu.RLock()
 	transport, _ := c.httpClient.Transport.(*http.Transport)
+	shared := c.sharedPool
 	c.mu.RUnlock()
 
-	if transport != nil {
+	if transport != nil && !shared {
 		transport.CloseIdleConnections()
 	}
 }
@@ -40,6 +41,9 @@ func (c *Client) CloseIdleConnections() {
 // ensureTransport returns the client's transport as *http.Transport, creating one if needed.
 // Must be called with c.mu held.
 func (c *Client) ensureTransport() (*http.Transport, error) {
+	if c.sharedPool {
+		return nil, fmt.Errorf("%w: cannot configure a shared transport", ErrInvalidTransportType)
+	}
 	if c.httpClient.Transport == nil {
 		baseline, ok := http.DefaultTransport.(*http.Transport)
 		if !ok {
@@ -55,11 +59,12 @@ func (c *Client) ensureTransport() (*http.Transport, error) {
 }
 
 // setHTTPClient replaces the underlying HTTP client.
-func (c *Client) setHTTPClient(httpClient *http.Client) {
+func (c *Client) setHTTPClient(httpClient *http.Client, sharedPool bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.httpClient = cloneHTTPClient(httpClient, nil)
+	c.httpClient = cloneHTTPClient(httpClient, nil, sharedPool)
+	c.sharedPool = sharedPool
 	c.tlsHandshake = nil
 }
 
@@ -72,6 +77,7 @@ func (c *Client) setDefaultTransport(transport http.RoundTripper) {
 		transport = standard.Clone()
 	}
 	c.httpClient.Transport = transport
+	c.sharedPool = false
 	c.tlsHandshake = nil
 }
 

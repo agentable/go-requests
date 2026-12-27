@@ -63,7 +63,7 @@ A `Client` MAY define reusable defaults for:
 - authentication
 - profile-applied identity defaults
 - retry policy
-- codecs for JSON, XML, and YAML
+- codecs for JSON, XML, and optional YAML
 - logger
 - transport and timeout settings
 
@@ -96,7 +96,7 @@ standard interface and installs it by identity. The jar remains a borrowed
 collaborator; callers own its concurrency safety and lifecycle. `WithSession`
 preserves an existing standard cookie jar instead of replacing it.
 
-Ordered headers preserve caller-specified insertion order as request intent. The implementation uses `github.com/agentable/go-orderedobject` as the ordered storage model. Default `net/http` transports preserve header semantics but do not guarantee wire order; wire-order delivery is only guaranteed by transports that explicitly support ordered-header metadata.
+Ordered headers preserve caller-specified insertion order as request intent. `HeaderOrder` stores a slice of `HeaderField` values. The first occurrence determines name spelling and position. Later occurrences append their values case-insensitively. Default `net/http` transports preserve header semantics but do not guarantee wire order; wire-order delivery is only guaranteed by transports that explicitly support ordered-header metadata.
 
 ## Transport and Timeout Policy
 
@@ -134,8 +134,11 @@ applied to HTTP/3 or another incompatible custom transport.
 `Client.CloseIdleConnections()` releases idle connections in the client's
 own `*http.Transport`. Options such as `WithoutProxy` create a private pool.
 Explicit standard transports supplied through `WithTransport` or
-`WithHTTPClient` are cloned. `Client.Clone` and `AsHTTPClient` each create
-an independent pool when the source has a configured standard transport.
+`WithHTTPClient` are cloned. `WithSharedHTTPClient` copies the client while
+borrowing its pool. `Client.Clone` respects that choice. `AsHTTPClient`
+always copies a configured standard transport. Only the owner can close
+the borrowed pool through its original client. Transport-modifying options
+return `ErrInvalidTransportType` while sharing.
 
 The call leaves traffic in progress untouched and the client remains usable.
 Callers still close every successful stream. With a nil transport the method

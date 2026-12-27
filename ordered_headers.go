@@ -5,25 +5,51 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-
-	"github.com/agentable/go-orderedobject"
 )
 
-type orderedHeadersContextKey struct{}
+// HeaderField is one header name and its values in occurrence order.
+// Names beginning with a colon carry transport metadata only.
+type HeaderField struct {
+	Key    string
+	Values []string
+}
 
-func cloneOrderedHeaders(headers *orderedobject.Object[[]string]) *orderedobject.Object[[]string] {
+// HeaderOrder lists headers in the caller's preferred order. Names are
+// case-insensitive. Repeated fields append values at the first position.
+type HeaderOrder []HeaderField
+
+// Keys returns the header names in order.
+func (h HeaderOrder) Keys() []string {
+	keys := make([]string, len(h))
+	for i, field := range h {
+		keys[i] = field.Key
+	}
+	return keys
+}
+
+func (h HeaderOrder) index(key string) int {
+	return slices.IndexFunc(h, func(field HeaderField) bool { return strings.EqualFold(field.Key, key) })
+}
+
+// Get returns the values of the first matching field and whether it exists.
+func (h HeaderOrder) Get(key string) ([]string, bool) {
+	if i := h.index(key); i >= 0 {
+		return h[i].Values, true
+	}
+	return nil, false
+}
+
+func cloneOrderedHeaders(headers HeaderOrder) HeaderOrder {
 	if headers == nil {
 		return nil
 	}
-
-	clone := orderedobject.NewCap[[]string](headers.Len())
-	for key, values := range headers.All() {
-		if existing, ok := orderedHeaderKey(clone, key); ok {
-			existingValues, _ := clone.Get(existing)
-			clone.Set(existing, append(existingValues, values...))
-			continue
+	clone := make(HeaderOrder, 0, len(headers))
+	for _, field := range headers {
+		if i := clone.index(field.Key); i >= 0 {
+			clone[i].Values = append(clone[i].Values, field.Values...)
+		} else {
+			clone = append(clone, HeaderField{field.Key, slices.Clone(field.Values)})
 		}
-		clone.Set(key, slices.Clone(values))
 	}
 	return clone
 }
@@ -32,42 +58,27 @@ func isPseudoHeader(name string) bool {
 	return strings.HasPrefix(name, ":")
 }
 
-func orderedHeaderKey(headers *orderedobject.Object[[]string], key string) (string, bool) {
-	if headers == nil {
-		return "", false
-	}
-	if headers.Has(key) {
-		return key, true
-	}
-	for _, entry := range headers.Entries() {
-		if strings.EqualFold(entry.Key, key) {
-			return entry.Key, true
-		}
-	}
-	return "", false
-}
-
-func addOrderedHeaders(dst http.Header, headers *orderedobject.Object[[]string]) {
-	if headers == nil {
-		return
-	}
-
-	for key, values := range headers.All() {
-		if isPseudoHeader(key) {
-			continue
-		}
-		for _, value := range values {
-			dst.Add(key, value)
+func (m *requestMetadata) setOrderedHeaders(headers HeaderOrder) {
+	m.headers = nil
+	for _, field := range headers {
+		if !isPseudoHeader(field.Key) {
+			for _, value := range field.Values {
+				m.addHeader(field.Key, privateValue(value))
+			}
 		}
 	}
 }
 
-func addHeaderValues(dst http.Header, src http.Header, ordered *orderedobject.Object[[]string]) {
-	if ordered != nil {
-		addOrderedHeaders(dst, ordered)
+func addHeaderValues(dst http.Header, src http.Header, ordered HeaderOrder) {
+	for _, field := range ordered {
+		if !isPseudoHeader(field.Key) {
+			for _, value := range field.Values {
+				dst.Add(field.Key, value)
+			}
+		}
 	}
 	for key, values := range src {
-		if _, ok := orderedHeaderKey(ordered, key); ok {
+		if ordered.index(key) >= 0 {
 			continue
 		}
 		for _, value := range values {
@@ -76,14 +87,12 @@ func addHeaderValues(dst http.Header, src http.Header, ordered *orderedobject.Ob
 	}
 }
 
-func overlayHeaderValues(dst http.Header, src http.Header, ordered *orderedobject.Object[[]string]) {
+func overlayHeaderValues(dst http.Header, src http.Header, ordered HeaderOrder) {
 	for key := range src {
 		deleteHeaderValues(dst, key)
 	}
-	if ordered != nil {
-		for key := range ordered.All() {
-			deleteHeaderValues(dst, key)
-		}
+	for _, field := range ordered {
+		deleteHeaderValues(dst, field.Key)
 	}
 	addHeaderValues(dst, src, ordered)
 }
@@ -97,81 +106,61 @@ func deleteHeaderValues(headers http.Header, key string) {
 	}
 }
 
-func setOrderedHeaderValues(headers **orderedobject.Object[[]string], key string, values []string) {
-	if *headers == nil {
-		*headers = orderedobject.New[[]string]()
-	}
-	if existing, ok := orderedHeaderKey(*headers, key); ok {
-		key = existing
-	}
-	(*headers).Set(key, slices.Clone(values))
-}
-
-func addOrderedHeaderValue(headers **orderedobject.Object[[]string], key, value string) {
-	if *headers == nil {
-		*headers = orderedobject.New[[]string]()
-	}
-
-	existing, ok := orderedHeaderKey(*headers, key)
-	if ok {
-		key = existing
-	}
-	values, ok := (*headers).Get(key)
-	if ok {
-		values = append(slices.Clone(values), value)
-		(*headers).Set(key, values)
+func (h *HeaderOrder) set(key string, values []string) {
+	if i := h.index(key); i >= 0 {
+		(*h)[i].Values = slices.Clone(values)
 		return
 	}
-	(*headers).Set(key, []string{value})
+	*h = append(*h, HeaderField{key, slices.Clone(values)})
 }
 
-func deleteOrderedHeader(headers *orderedobject.Object[[]string], key string) {
-	if headers == nil {
+func (h *HeaderOrder) add(key, value string) {
+	if i := h.index(key); i >= 0 {
+		(*h)[i].Values = append((*h)[i].Values, value)
 		return
 	}
-	if existing, ok := orderedHeaderKey(headers, key); ok {
-		headers.Delete(existing)
+	*h = append(*h, HeaderField{key, []string{value}})
+}
+
+func (h *HeaderOrder) remove(key string) {
+	if i := h.index(key); i >= 0 {
+		*h = slices.Delete(*h, i, i+1)
 	}
 }
 
-func mergeOrderedHeaders(
-	base *orderedobject.Object[[]string],
-	override *orderedobject.Object[[]string],
-) *orderedobject.Object[[]string] {
-	merged := cloneOrderedHeaders(base)
-	if override == nil {
-		return merged
-	}
-	if merged == nil {
+func mergeOrderedHeaders(base, override HeaderOrder) HeaderOrder {
+	if base == nil {
 		return cloneOrderedHeaders(override)
 	}
-
-	for key, values := range override.All() {
-		deleteOrderedHeader(merged, key)
-		merged.Set(key, slices.Clone(values))
+	merged := cloneOrderedHeaders(base)
+	for _, field := range override {
+		merged.remove(field.Key)
+		merged = append(merged, HeaderField{field.Key, slices.Clone(field.Values)})
 	}
 	return merged
 }
 
-func syncOrderedHeaderValues(headers *orderedobject.Object[[]string], semantic http.Header) {
-	if headers == nil {
-		return
-	}
-	for _, entry := range headers.Entries() {
-		if isPseudoHeader(entry.Key) {
-			continue
+func (h *HeaderOrder) syncValues(semantic http.Header) {
+	fields := *h
+	out := fields[:0]
+	for _, field := range fields {
+		if !isPseudoHeader(field.Key) {
+			values := semantic.Values(field.Key)
+			if len(values) == 0 {
+				continue
+			}
+			field.Values = slices.Clone(values)
 		}
-		values := semantic.Values(entry.Key)
-		if len(values) == 0 {
-			headers.Delete(entry.Key)
-			continue
-		}
-		headers.Set(entry.Key, slices.Clone(values))
+		out = append(out, field)
 	}
+	clear(fields[len(out):])
+	*h = out
 }
 
-func withOrderedHeaders(req *http.Request, headers *orderedobject.Object[[]string]) *http.Request {
-	if headers == nil {
+type orderedHeadersContextKey struct{}
+
+func withOrderedHeaders(req *http.Request, headers HeaderOrder) *http.Request {
+	if len(headers) == 0 {
 		return req
 	}
 	ctx := context.WithValue(req.Context(), orderedHeadersContextKey{}, cloneOrderedHeaders(headers))
@@ -180,21 +169,16 @@ func withOrderedHeaders(req *http.Request, headers *orderedobject.Object[[]strin
 
 // OrderedHeaders returns a detached copy of req's header order. Ordinary
 // entries reflect the current request, including any redirect or jar changes.
-//
-// Default net/http transports do not guarantee wire-order delivery. This metadata is
-// intended for transports that explicitly support ordered headers.
-func OrderedHeaders(req *http.Request) (*orderedobject.Object[[]string], bool) {
+// Only transports that read this metadata can honor the requested wire order.
+func OrderedHeaders(req *http.Request) (HeaderOrder, bool) {
 	if req == nil {
 		return nil, false
 	}
-	headers, ok := req.Context().Value(orderedHeadersContextKey{}).(*orderedobject.Object[[]string])
-	if !ok || headers == nil {
-		return nil, false
-	}
+	headers, _ := req.Context().Value(orderedHeadersContextKey{}).(HeaderOrder)
 	// Redirects inherit the initial context even when net/http removes headers.
 	current := cloneOrderedHeaders(headers)
-	syncOrderedHeaderValues(current, req.Header)
-	if current.Len() == 0 {
+	current.syncValues(req.Header)
+	if len(current) == 0 {
 		return nil, false
 	}
 	return current, true

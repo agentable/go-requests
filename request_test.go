@@ -20,7 +20,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/agentable/go-orderedobject"
 	"github.com/stretchr/testify/assert"
 	"github.com/test-go/testify/require"
 )
@@ -29,6 +28,14 @@ type closeSignalBody struct {
 	io.ReadCloser
 	closed chan<- struct{}
 }
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errCodecRead
+}
+
+var errCodecRead = errors.New("codec read failed")
 
 func (b *closeSignalBody) Close() error {
 	err := b.ReadCloser.Close()
@@ -318,10 +325,11 @@ func TestMiddlewareShortCircuitClosesOriginalOnce(t *testing.T) {
 }
 
 func TestOrderedHeadersAttachMetadataAndApplyHeaders(t *testing.T) {
-	headers := orderedobject.New[[]string]().
-		Set("X-First", []string{"1"}).
-		Set(":authority", []string{"metadata-only"}).
-		Set("X-Second", []string{"2a", "2b"})
+	headers := HeaderOrder{
+		{Key: "X-First", Values: []string{"1"}},
+		{Key: ":authority", Values: []string{"metadata-only"}},
+		{Key: "X-Second", Values: []string{"2a", "2b"}},
+	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "1", r.Header.Get("X-First"))
@@ -345,17 +353,18 @@ func TestOrderedHeadersAttachMetadataAndApplyHeaders(t *testing.T) {
 	})
 
 	req := client.Get(server.URL).OrderedHeaders(headers)
-	headers.Set("X-First", []string{"mutated"})
+	headers[0].Values[0] = "mutated"
 
 	_, err := req.Send(context.Background())
 	require.NoError(t, err)
 }
 
 func TestOrderedHeadersCaseInsensitiveDuplicatesDoNotLeakAfterOverride(t *testing.T) {
-	headers := orderedobject.New[[]string]().
-		Set("X-Dupe", []string{"one"}).
-		Set("x-dupe", []string{"two"}).
-		Set("X-Keep", []string{"keep"})
+	headers := HeaderOrder{
+		{Key: "X-Dupe", Values: []string{"one"}},
+		{Key: "x-dupe", Values: []string{"two"}},
+		{Key: "X-Keep", Values: []string{"keep"}},
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	}))
@@ -387,7 +396,7 @@ func TestOrderedHeadersCaseInsensitiveDuplicatesDoNotLeakAfterOverride(t *testin
 func TestOrderedHeadersNilClearsRequestHeaders(t *testing.T) {
 	t.Parallel()
 
-	headers := orderedobject.New[[]string]().Set("X-First", []string{"1"})
+	headers := HeaderOrder{{Key: "X-First", Values: []string{"1"}}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Empty(t, r.Header.Get("X-First"))
 		_, _ = w.Write([]byte("ok"))
@@ -413,7 +422,7 @@ func TestOrderedHeadersNilClearsRequestHeaders(t *testing.T) {
 func TestSetDefaultOrderedHeadersNilClearsDefaults(t *testing.T) {
 	t.Parallel()
 
-	headers := orderedobject.New[[]string]().Set("X-Default", []string{"1"})
+	headers := HeaderOrder{{Key: "X-Default", Values: []string{"1"}}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Empty(t, r.Header.Get("X-Default"))
 		_, _ = w.Write([]byte("ok"))
@@ -435,13 +444,15 @@ func TestSetDefaultOrderedHeadersNilClearsDefaults(t *testing.T) {
 }
 
 func TestOrderedHeadersMergeClientDefaultsAndRequestOverrides(t *testing.T) {
-	clientHeaders := orderedobject.New[[]string]().
-		Set("X-First", []string{"client"}).
-		Set(":authority", []string{"metadata-only"}).
-		Set("X-Shared", []string{"client"})
-	requestHeaders := orderedobject.New[[]string]().
-		Set("X-Shared", []string{"request"}).
-		Set("X-Second", []string{"request"})
+	clientHeaders := HeaderOrder{
+		{Key: "X-First", Values: []string{"client"}},
+		{Key: ":authority", Values: []string{"metadata-only"}},
+		{Key: "X-Shared", Values: []string{"client"}},
+	}
+	requestHeaders := HeaderOrder{
+		{Key: "X-Shared", Values: []string{"request"}},
+		{Key: "X-Second", Values: []string{"request"}},
+	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "client", r.Header.Get("X-First"))
@@ -453,7 +464,7 @@ func TestOrderedHeadersMergeClientDefaultsAndRequestOverrides(t *testing.T) {
 	defer server.Close()
 
 	client := newTestClient(t, WithOrderedHeaders(clientHeaders))
-	clientHeaders.Set("X-First", []string{"mutated"})
+	clientHeaders[0].Values[0] = "mutated"
 	client.addMiddleware(func(next MiddlewareHandlerFunc) MiddlewareHandlerFunc {
 		return func(req *http.Request) (*http.Response, error) {
 			ordered, ok := OrderedHeaders(req)
@@ -464,7 +475,7 @@ func TestOrderedHeadersMergeClientDefaultsAndRequestOverrides(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, []string{"request"}, shared)
 
-			ordered.Set("X-First", []string{"changed"})
+			ordered[0].Values[0] = "changed"
 			again, ok := OrderedHeaders(req)
 			require.True(t, ok)
 			first, ok := again.Get("X-First")
@@ -475,16 +486,17 @@ func TestOrderedHeadersMergeClientDefaultsAndRequestOverrides(t *testing.T) {
 	})
 
 	req := client.Get(server.URL).OrderedHeaders(requestHeaders)
-	requestHeaders.Set("X-Shared", []string{"mutated"})
+	requestHeaders[0].Values[0] = "mutated"
 
 	_, err := req.Send(context.Background())
 	require.NoError(t, err)
 }
 
 func TestOrderedHeadersStaySyncedWithHeaderHelpers(t *testing.T) {
-	headers := orderedobject.New[[]string]().
-		Set("X-First", []string{"1"}).
-		Set("X-Delete", []string{"remove"})
+	headers := HeaderOrder{
+		{Key: "X-First", Values: []string{"1"}},
+		{Key: "X-Delete", Values: []string{"remove"}},
+	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, []string{"2", "3"}, r.Header.Values("X-First"))
@@ -545,8 +557,7 @@ func TestOrderedHeadersStaySyncedWithHeaderHelpers(t *testing.T) {
 }
 
 func TestOrderedHeadersStaySyncedWithTextContentType(t *testing.T) {
-	headers := orderedobject.New[[]string]().
-		Set("X-First", []string{"1"})
+	headers := HeaderOrder{{Key: "X-First", Values: []string{"1"}}}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "text/plain", r.Header.Get("Content-Type"))
@@ -575,9 +586,10 @@ func TestOrderedHeadersStaySyncedWithTextContentType(t *testing.T) {
 }
 
 func TestOrderedHeadersDropClientMetadataWhenPlainRequestHeaderOverrides(t *testing.T) {
-	clientHeaders := orderedobject.New[[]string]().
-		Set("X-First", []string{"client"}).
-		Set("X-Shared", []string{"client"})
+	clientHeaders := HeaderOrder{
+		{Key: "X-First", Values: []string{"client"}},
+		{Key: "X-Shared", Values: []string{"client"}},
+	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "client", r.Header.Get("X-First"))
@@ -601,9 +613,10 @@ func TestOrderedHeadersDropClientMetadataWhenPlainRequestHeaderOverrides(t *test
 }
 
 func TestHeadersPreserveMultipleValuesWhenOverridingOrderedDefaults(t *testing.T) {
-	clientHeaders := orderedobject.New[[]string]().
-		Set("X-Keep", []string{"default"}).
-		Set("X-Multi", []string{"default"})
+	clientHeaders := HeaderOrder{
+		{Key: "X-Keep", Values: []string{"default"}},
+		{Key: "X-Multi", Values: []string{"default"}},
+	}
 
 	client := newTestClient(t, WithOrderedHeaders(clientHeaders))
 	client.addMiddleware(func(next MiddlewareHandlerFunc) MiddlewareHandlerFunc {
@@ -668,12 +681,14 @@ func TestMetadataPrecedenceRequestHeadersOverrideClientAuth(t *testing.T) {
 }
 
 func TestMetadataPrecedenceRequestAuthSynchronizesOrderedAuthorization(t *testing.T) {
-	clientOrdered := orderedobject.New[[]string]().
-		Set("Authorization", []string{"client-header"}).
-		Set("X-Client", []string{"client"})
-	requestOrdered := orderedobject.New[[]string]().
-		Set(":authority", []string{"api.example.com"}).
-		Set("authorization", []string{"request-header"})
+	clientOrdered := HeaderOrder{
+		{Key: "Authorization", Values: []string{"client-header"}},
+		{Key: "X-Client", Values: []string{"client"}},
+	}
+	requestOrdered := HeaderOrder{
+		{Key: ":authority", Values: []string{"api.example.com"}},
+		{Key: "authorization", Values: []string{"request-header"}},
+	}
 	client := newTestClient(t,
 		WithOrderedHeaders(clientOrdered),
 		WithBearerAuth("client-token"),
@@ -706,9 +721,10 @@ func TestMetadataPrecedenceRequestAuthSynchronizesOrderedAuthorization(t *testin
 }
 
 func TestMetadataPrecedenceClientAuthSynchronizesOrderedAuthorization(t *testing.T) {
-	ordered := orderedobject.New[[]string]().
-		Set(":authority", []string{"api.example.com"}).
-		Set("Authorization", []string{"client-header"})
+	ordered := HeaderOrder{
+		{Key: ":authority", Values: []string{"api.example.com"}},
+		{Key: "Authorization", Values: []string{"client-header"}},
+	}
 	client := newTestClient(t,
 		WithOrderedHeaders(ordered),
 		WithBearerAuth("client-token"),
@@ -802,9 +818,9 @@ func TestMetadataPrecedenceCookieLayersPreserveOccurrences(t *testing.T) {
 	defer server.Close()
 	client := newTestClient(t,
 		WithHTTPClient(server.Client()),
-		WithOrderedHeaders(orderedobject.New[[]string]().Set("Cookie", []string{
+		WithOrderedHeaders(HeaderOrder{{Key: "Cookie", Values: []string{
 			"theme=client-header; client=first; client=second; Theme=case-sensitive; shared=header",
-		})),
+		}}}),
 		WithCookies(map[string]string{"theme": "client-cookie", "shared": "client-cookie"}),
 		WithMiddleware(func(next MiddlewareHandlerFunc) MiddlewareHandlerFunc {
 			return func(req *http.Request) (*http.Response, error) {
@@ -820,9 +836,9 @@ func TestMetadataPrecedenceCookieLayersPreserveOccurrences(t *testing.T) {
 	)
 
 	response, err := client.Get(server.URL).
-		OrderedHeaders(orderedobject.New[[]string]().Set("cookie", []string{
+		OrderedHeaders(HeaderOrder{{Key: "cookie", Values: []string{
 			"theme=request-header-first; header=first; theme=request-header-second; header=second",
-		})).
+		}}}).
 		Cookie("theme", "first").Cookie("other", "middle").Cookie("theme", "second").
 		Send(t.Context())
 
@@ -882,11 +898,11 @@ func TestMetadataPrecedenceRequestCookiesOverrideByName(t *testing.T) {
 }
 
 func TestMetadataPrecedenceSynchronizesOrderedCookies(t *testing.T) {
-	clientOrdered := orderedobject.New[[]string]().
-		Set("Cookie", []string{"default=client; shared=client"})
-	requestOrdered := orderedobject.New[[]string]().
-		Set(":authority", []string{"api.example.com"}).
-		Set("cookie", []string{"shared=request"})
+	clientOrdered := HeaderOrder{{Key: "Cookie", Values: []string{"default=client; shared=client"}}}
+	requestOrdered := HeaderOrder{
+		{Key: ":authority", Values: []string{"api.example.com"}},
+		{Key: "cookie", Values: []string{"shared=request"}},
+	}
 	client := newTestClient(t,
 		WithOrderedHeaders(clientOrdered),
 		WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
@@ -1221,9 +1237,10 @@ func TestRequestPreviewResolvesMethodAndOmitsUnsafeTargetParts(t *testing.T) {
 }
 
 func TestRequestPreviewProjectsMetadataWithoutValues(t *testing.T) {
-	ordered := orderedobject.New[[]string]().
-		Set("X-Ordered", []string{"ordered"}).
-		Set(":authority", []string{"example.com"})
+	ordered := HeaderOrder{
+		{Key: "X-Ordered", Values: []string{"ordered"}},
+		{Key: ":authority", Values: []string{"example.com"}},
+	}
 	client := newTestClient(t,
 		WithHeaders(http.Header{
 			"X-Client":     {"client"},
@@ -1347,7 +1364,7 @@ func TestRequestPreviewMultipartContentTypePrecedence(t *testing.T) {
 	})
 
 	t.Run("ordered client default is not stale intent", func(t *testing.T) {
-		ordered := orderedobject.New[[]string]().Set("Content-Type", []string{"application/json"})
+		ordered := HeaderOrder{{Key: "Content-Type", Values: []string{"application/json"}}}
 		preview, err := newTestClient(t, WithOrderedHeaders(ordered)).Post("https://example.com").
 			Multipart(NewMultipart().Field("name", "value")).
 			Preview(t.Context())
@@ -1682,7 +1699,7 @@ func TestRequestPreviewRedactsRepeatedContentTypeValues(t *testing.T) {
 	})
 
 	t.Run("ordered intent", func(t *testing.T) {
-		ordered := orderedobject.New[[]string]().Set("Content-Type", []string{"application/first", "application/second"})
+		ordered := HeaderOrder{{Key: "Content-Type", Values: []string{"application/first", "application/second"}}}
 		preview, err := newTestClient(t).Post("https://example.com").
 			OrderedHeaders(ordered).
 			Preview(t.Context())

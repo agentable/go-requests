@@ -211,6 +211,30 @@ yields read errors. Choose one way to read the stream because the scanner
 can read ahead.
 [Stream ownership](SPECS/23-streaming-api-specs.md)
 
+## Share an HTTP connection pool
+
+Use `requests.WithSharedHTTPClient(owner)` to borrow an existing transport.
+The client copies the timeout, redirect callback and jar reference.
+Derived clients keep using the same pool. Configure the transport first
+and close idle connections through `owner`. For an independent standard
+transport, use `requests.WithHTTPClient(owner)`.
+
+Use `requests.HeaderOrder` for ordered headers. Each entry contains a
+`Key` and its `Values`. Order is advisory for the standard HTTP transport.
+
+## Enable YAML
+
+JSON and XML work by default. To send or decode YAML, import
+`github.com/agentable/go-requests/yamlcodec` and configure the codecs
+you need. HTTP clients that omit this package can build without a YAML parser.
+
+```go
+client, err := requests.New(
+    requests.WithYAMLEncoder(&yamlcodec.Encoder{}),
+    requests.WithYAMLDecoder(&yamlcodec.Decoder{}),
+)
+```
+
 ## Add a transport or profile
 
 | Install | Use |

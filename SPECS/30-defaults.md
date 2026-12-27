@@ -74,7 +74,7 @@ timeout. A fingerprint profile supplies its uTLS handshake through this option.
 |---|---|---|
 | `JSONEncoder` / `JSONDecoder` | private client-local `JSONEncoder` / `JSONDecoder` (`encoding/json/v2`) | Always populated so `JSON` / `DecodeJSON` work without ceremony. Callers can swap encoder/decoder with construction options. |
 | `XMLEncoder` / `XMLDecoder` | private client-local `XMLEncoder` / `XMLDecoder` | Same. |
-| `YAMLEncoder` / `YAMLDecoder` | private client-local `YAMLEncoder` / `YAMLDecoder` (`goccy/go-yaml`) | Same. |
+| YAML | Disabled | Use `WithYAMLEncoder` and `WithYAMLDecoder` with the optional `yamlcodec` package or custom implementations. Missing codecs return `ErrUnsupportedContentType`. |
 
 Encoder implementations own payload production through `Encode`; typed body
 helpers own their wire `Content-Type`.

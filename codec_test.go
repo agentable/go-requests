@@ -1,23 +1,21 @@
-package requests
+package requests_test
 
 import (
 	"errors"
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/test-go/testify/require"
+
+	"github.com/agentable/go-requests"
+	"github.com/agentable/go-requests/yamlcodec"
 )
 
 type codecFixture struct {
 	Name string `json:"name" xml:"name" yaml:"name"`
-}
-
-type failingReader struct{}
-
-func (failingReader) Read([]byte) (int, error) {
-	return 0, errCodecRead
 }
 
 var errCodecRead = errors.New("codec read failed")
@@ -27,12 +25,12 @@ func TestCodecEncodeDefaultMarshalers(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		encoder Encoder
+		encoder requests.Encoder
 		want    string
 	}{
-		{name: "json", encoder: &JSONEncoder{}, want: `{"name":"Jane"}`},
-		{name: "xml", encoder: &XMLEncoder{}, want: `<codecFixture><name>Jane</name></codecFixture>`},
-		{name: "yaml", encoder: &YAMLEncoder{}, want: "name: Jane\n"},
+		{name: "json", encoder: &requests.JSONEncoder{}, want: `{"name":"Jane"}`},
+		{name: "xml", encoder: &requests.XMLEncoder{}, want: `<codecFixture><name>Jane</name></codecFixture>`},
+		{name: "yaml", encoder: &yamlcodec.Encoder{}, want: "name: Jane\n"},
 	}
 
 	for _, tc := range tests {
@@ -55,11 +53,11 @@ func TestCodecEncodeWrapsMarshalErrors(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		encoder Encoder
+		encoder requests.Encoder
 	}{
-		{name: "json", encoder: &JSONEncoder{}},
-		{name: "xml", encoder: &XMLEncoder{}},
-		{name: "yaml", encoder: &YAMLEncoder{}},
+		{name: "json", encoder: &requests.JSONEncoder{}},
+		{name: "xml", encoder: &requests.XMLEncoder{}},
+		{name: "yaml", encoder: &yamlcodec.Encoder{}},
 	}
 
 	for _, tc := range tests {
@@ -67,7 +65,7 @@ func TestCodecEncodeWrapsMarshalErrors(t *testing.T) {
 			t.Parallel()
 
 			_, err := tc.encoder.Encode(make(chan string))
-			assert.ErrorIs(t, err, ErrEncodingFailed)
+			assert.ErrorIs(t, err, requests.ErrEncodingFailed)
 		})
 	}
 }
@@ -77,12 +75,12 @@ func TestCodecDecodeDefaultUnmarshalers(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		decoder Decoder
+		decoder requests.Decoder
 		body    string
 	}{
-		{name: "json", decoder: &JSONDecoder{}, body: `{"name":"Jane"}`},
-		{name: "xml", decoder: &XMLDecoder{}, body: `<codecFixture><name>Jane</name></codecFixture>`},
-		{name: "yaml", decoder: &YAMLDecoder{}, body: "name: Jane\n"},
+		{name: "json", decoder: &requests.JSONDecoder{}, body: `{"name":"Jane"}`},
+		{name: "xml", decoder: &requests.XMLDecoder{}, body: `<codecFixture><name>Jane</name></codecFixture>`},
+		{name: "yaml", decoder: &yamlcodec.Decoder{}, body: "name: Jane\n"},
 	}
 
 	for _, tc := range tests {
@@ -102,18 +100,18 @@ func TestCodecDecodeReadErrors(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		decoder Decoder
+		decoder requests.Decoder
 	}{
-		{name: "json", decoder: &JSONDecoder{}},
-		{name: "xml", decoder: &XMLDecoder{}},
-		{name: "yaml", decoder: &YAMLDecoder{}},
+		{name: "json", decoder: &requests.JSONDecoder{}},
+		{name: "xml", decoder: &requests.XMLDecoder{}},
+		{name: "yaml", decoder: &yamlcodec.Decoder{}},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := tc.decoder.Decode(failingReader{}, &codecFixture{})
+			err := tc.decoder.Decode(iotest.ErrReader(errCodecRead), &codecFixture{})
 			assert.ErrorIs(t, err, errCodecRead)
 		})
 	}
@@ -122,9 +120,9 @@ func TestCodecDecodeReadErrors(t *testing.T) {
 func TestJSONDecoderTrailingReadError(t *testing.T) {
 	t.Parallel()
 
-	reader := io.MultiReader(strings.NewReader(`{"name":"Jane"}`), failingReader{})
+	reader := io.MultiReader(strings.NewReader(`{"name":"Jane"}`), iotest.ErrReader(errCodecRead))
 	var got codecFixture
-	err := (&JSONDecoder{}).Decode(reader, &got)
+	err := (&requests.JSONDecoder{}).Decode(reader, &got)
 	assert.ErrorIs(t, err, errCodecRead)
 }
 
@@ -133,12 +131,12 @@ func TestCodecDecodeUnmarshalErrors(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		decoder Decoder
+		decoder requests.Decoder
 		body    string
 	}{
-		{name: "json", decoder: &JSONDecoder{}, body: `{`},
-		{name: "xml", decoder: &XMLDecoder{}, body: `<`},
-		{name: "yaml", decoder: &YAMLDecoder{}, body: `:`},
+		{name: "json", decoder: &requests.JSONDecoder{}, body: `{`},
+		{name: "xml", decoder: &requests.XMLDecoder{}, body: `<`},
+		{name: "yaml", decoder: &yamlcodec.Decoder{}, body: `:`},
 	}
 
 	for _, tc := range tests {

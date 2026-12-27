@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/agentable/go-orderedobject"
 )
 
 // PreviewValueState describes whether a value is known, intentionally omitted,
@@ -705,16 +703,15 @@ func previewHeaderValues(key string, values []string, contentType string) []Prev
 }
 
 func previewOrderedHeaderEntries(
-	ordered *orderedobject.Object[[]string],
+	ordered HeaderOrder,
 	contentType string,
 ) PreviewHeaders {
 	if ordered == nil {
 		return nil
 	}
-	entries := ordered.Entries()
-	result := make(PreviewHeaders, 0, len(entries))
-	for _, entry := range entries {
-		values := previewHeaderValues(entry.Key, entry.Value, contentType)
+	result := make(PreviewHeaders, 0, len(ordered))
+	for _, entry := range ordered {
+		values := previewHeaderValues(entry.Key, entry.Values, contentType)
 		result = append(result, PreviewHeader{key: entry.Key, values: values})
 	}
 	return result

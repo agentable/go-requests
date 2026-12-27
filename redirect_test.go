@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentable/go-orderedobject"
 	"github.com/stretchr/testify/assert"
 	"github.com/test-go/testify/require"
 )
@@ -509,11 +508,12 @@ func TestOrderedHeadersFollowRedirects(t *testing.T) {
 				return resp, nil
 			})
 			client := newTestClient(t, WithTransport(transport), WithRedirectPolicy(NewAllowRedirectPolicy(1)))
-			headers := orderedobject.New[[]string]().
-				Set(":method", nil).
-				Set("Authorization", []string{"Bearer example"}).
-				Set("Cookie", []string{"manual=source"}).
-				Set("X-Trace", []string{"one", "two"})
+			headers := HeaderOrder{
+				{Key: ":method", Values: nil},
+				{Key: "Authorization", Values: []string{"Bearer example"}},
+				{Key: "Cookie", Values: []string{"manual=source"}},
+				{Key: "X-Trace", Values: []string{"one", "two"}},
+			}
 			resp, err := client.Post("https://example.test/start").OrderedHeaders(headers).Text("data").Send(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode())
@@ -683,7 +683,7 @@ func TestRedirectCredentialPolicyLeavesCookieScopeToNetHTTP(t *testing.T) {
 	)
 
 	_, err = client.Get("https://source.example/start").
-		OrderedHeaders(orderedobject.New[[]string]().Set("Cookie", []string{"manual=source"})).
+		OrderedHeaders(HeaderOrder{{Key: "Cookie", Values: []string{"manual=source"}}}).
 		Send(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, destinationHeaders)

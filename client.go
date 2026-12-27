@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/agentable/go-orderedobject"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -22,10 +21,11 @@ type Client struct {
 	mu             sync.RWMutex
 	baseURL        string
 	metadata       requestMetadata
-	orderedHeaders *orderedobject.Object[[]string]
+	orderedHeaders HeaderOrder
 	middlewares    []Middleware
 	retry          RetryPolicy
 	httpClient     *http.Client
+	sharedPool     bool
 	tlsHandshake   tlsHandshakeFunc
 	jsonEncoder    Encoder
 	jsonDecoder    Decoder
@@ -44,7 +44,7 @@ type Client struct {
 type clientSnapshot struct {
 	baseURL        string
 	metadata       requestMetadata
-	orderedHeaders *orderedobject.Object[[]string]
+	orderedHeaders HeaderOrder
 	middlewares    []Middleware
 	retry          RetryPolicy
 	httpClient     *http.Client
@@ -132,8 +132,6 @@ func newClient() *Client {
 		jsonDecoder: &JSONDecoder{},
 		xmlEncoder:  &XMLEncoder{},
 		xmlDecoder:  &XMLDecoder{},
-		yamlEncoder: &YAMLEncoder{},
-		yamlDecoder: &YAMLDecoder{},
 	}
 }
 
@@ -147,7 +145,7 @@ func (c *Client) clone() *Client {
 		orderedHeaders: cloneOrderedHeaders(c.orderedHeaders),
 		middlewares:    slices.Clone(c.middlewares),
 		retry:          c.retry,
-		httpClient:     nil,
+		sharedPool:     c.sharedPool,
 		tlsHandshake:   c.tlsHandshake,
 		jsonEncoder:    c.jsonEncoder,
 		jsonDecoder:    c.jsonDecoder,
@@ -162,7 +160,7 @@ func (c *Client) clone() *Client {
 		dialContext:    c.dialContext,
 		auth:           c.auth,
 	}
-	clone.httpClient = cloneHTTPClient(c.httpClient, c.tlsHandshake)
+	clone.httpClient = cloneHTTPClient(c.httpClient, c.tlsHandshake, c.sharedPool)
 	return clone
 }
 
@@ -193,24 +191,12 @@ func (c *Client) setDefaultHeaders(headers http.Header) {
 }
 
 // setDefaultOrderedHeaders replaces ordered default headers.
-func (c *Client) setDefaultOrderedHeaders(headers *orderedobject.Object[[]string]) {
+func (c *Client) setDefaultOrderedHeaders(headers HeaderOrder) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.orderedHeaders = cloneOrderedHeaders(headers)
-	if c.orderedHeaders == nil {
-		c.metadata.headers = nil
-		return
-	}
-	c.metadata.headers = nil
-	for _, entry := range c.orderedHeaders.Entries() {
-		if isPseudoHeader(entry.Key) {
-			continue
-		}
-		for _, value := range entry.Value {
-			c.metadata.addHeader(entry.Key, privateValue(value))
-		}
-	}
+	c.metadata.setOrderedHeaders(c.orderedHeaders)
 }
 
 // setDefaultHeader adds or updates a default header.
@@ -220,7 +206,7 @@ func (c *Client) setDefaultHeader(key, value string) {
 
 	c.metadata.setHeader(key, privateValue(value))
 	if c.orderedHeaders != nil {
-		setOrderedHeaderValues(&c.orderedHeaders, key, []string{value})
+		c.orderedHeaders.set(key, []string{value})
 	}
 }
 

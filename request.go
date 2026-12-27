@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentable/go-orderedobject"
 	"github.com/google/go-querystring/query"
 )
 
@@ -17,7 +16,7 @@ type RequestBuilder struct {
 	method               string
 	target               requestTarget
 	metadata             requestMetadata
-	orderedHeaders       *orderedobject.Object[[]string]
+	orderedHeaders       HeaderOrder
 	body                 requestBodyPlan
 	timeout              time.Duration
 	maxResponseBodyBytes int64
@@ -249,7 +248,7 @@ func (b *RequestBuilder) Headers(headers http.Header) *RequestBuilder {
 			b.metadata.addHeader(key, privateValue(value))
 		}
 		if b.orderedHeaders != nil {
-			setOrderedHeaderValues(&b.orderedHeaders, key, values)
+			b.orderedHeaders.set(key, values)
 		}
 		if strings.EqualFold(key, "Content-Type") {
 			b.body.generatedContentType = false
@@ -259,22 +258,10 @@ func (b *RequestBuilder) Headers(headers http.Header) *RequestBuilder {
 }
 
 // OrderedHeaders sets ordered headers for the request.
-func (b *RequestBuilder) OrderedHeaders(headers *orderedobject.Object[[]string]) *RequestBuilder {
+func (b *RequestBuilder) OrderedHeaders(headers HeaderOrder) *RequestBuilder {
 	b.body.generatedContentType = false
 	b.orderedHeaders = cloneOrderedHeaders(headers)
-	if b.orderedHeaders == nil {
-		b.metadata.headers = nil
-		return b
-	}
-	b.metadata.headers = nil
-	for _, entry := range b.orderedHeaders.Entries() {
-		if isPseudoHeader(entry.Key) {
-			continue
-		}
-		for _, value := range entry.Value {
-			b.metadata.addHeader(entry.Key, privateValue(value))
-		}
-	}
+	b.metadata.setOrderedHeaders(b.orderedHeaders)
 	return b
 }
 
@@ -294,7 +281,7 @@ func (b *RequestBuilder) setHeader(key, value string) {
 func (b *RequestBuilder) setHeaderValue(key string, value Value) {
 	b.metadata.setHeader(key, value)
 	if b.orderedHeaders != nil {
-		setOrderedHeaderValues(&b.orderedHeaders, key, []string{value.rawValue()})
+		b.orderedHeaders.set(key, []string{value.rawValue()})
 	}
 }
 
@@ -319,7 +306,7 @@ func (b *RequestBuilder) AddHeader(key, value string) *RequestBuilder {
 func (b *RequestBuilder) addHeaderValue(key string, value Value) {
 	b.metadata.addHeader(key, value)
 	if b.orderedHeaders != nil {
-		addOrderedHeaderValue(&b.orderedHeaders, key, value.rawValue())
+		b.orderedHeaders.add(key, value.rawValue())
 	}
 }
 
@@ -347,7 +334,7 @@ func (b *RequestBuilder) delHeader(key ...string) {
 	b.metadata.deleteHeaders(key...)
 	for _, k := range key {
 		if b.orderedHeaders != nil {
-			deleteOrderedHeader(b.orderedHeaders, k)
+			b.orderedHeaders.remove(k)
 		}
 	}
 }
@@ -443,15 +430,15 @@ func applyPlanAuthAndHeaders(
 		deleteHeaderValues(req.Header, "Content-Type")
 		req.Header.Set("Content-Type", generatedContentType)
 		if plan.requestOrderedHeaders != nil {
-			setOrderedHeaderValues(&orderedHeaders, "Content-Type", []string{generatedContentType})
+			orderedHeaders.set("Content-Type", []string{generatedContentType})
 		} else {
 			// A generated request-local value overrides a client ordered
 			// default without creating request-local ordered intent. Keep the
 			// detached metadata aligned with the existing precedence contract.
-			deleteOrderedHeader(orderedHeaders, "Content-Type")
+			orderedHeaders.remove("Content-Type")
 		}
 	}
-	if orderedHeaders != nil && orderedHeaders.Len() == 0 {
+	if len(orderedHeaders) == 0 {
 		orderedHeaders = nil
 	}
 
@@ -465,6 +452,6 @@ func applyPlanAuthAndHeaders(
 		plan.requestAuth.Apply(req)
 	}
 
-	syncOrderedHeaderValues(orderedHeaders, req.Header)
+	orderedHeaders.syncValues(req.Header)
 	return withOrderedHeaders(req, orderedHeaders)
 }

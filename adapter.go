@@ -18,5 +18,5 @@ func (c *Client) AsHTTPClient() *http.Client {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	return cloneHTTPClient(c.httpClient, c.tlsHandshake)
+	return cloneHTTPClient(c.httpClient, c.tlsHandshake, false)
 }

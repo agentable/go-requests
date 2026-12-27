@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentable/go-orderedobject"
 	"github.com/stretchr/testify/assert"
 	"github.com/test-go/testify/require"
 )
@@ -88,7 +87,7 @@ func TestAsHTTPClientSnapshotsNetHTTPConfiguration(t *testing.T) {
 		Jar:           jar,
 		Timeout:       5 * time.Second,
 	}
-	ordered := orderedobject.New[[]string]().Set("X-Ordered", []string{"value"})
+	ordered := HeaderOrder{{Key: "X-Ordered", Values: []string{"value"}}}
 	var middlewareCalls atomic.Int64
 	client := newTestClient(t,
 		WithHTTPClient(source),

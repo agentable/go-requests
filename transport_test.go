@@ -46,13 +46,12 @@ func TestSetHTTPClient(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	client := newTestClient(t, WithBaseURL(mockServer.URL))
-	client.setHTTPClient(&http.Client{
+	client := newTestClient(t, WithBaseURL(mockServer.URL), WithHTTPClient(&http.Client{
 		Transport: testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			req.AddCookie(&http.Cookie{Name: "X-Custom-Test-Cookie", Value: "true"})
 			return http.DefaultTransport.RoundTrip(req)
 		}),
-	})
+	}))
 
 	resp, err := client.Get("/test").Send(context.Background())
 	require.NoError(t, err)
@@ -130,6 +129,62 @@ func TestCloseIdleConnectionsIsolatesClientPools(t *testing.T) {
 	clone.CloseIdleConnections()
 	send(client, 4)
 	send(clone, 5)
+}
+
+func TestSharedHTTPClientPool(t *testing.T) {
+	t.Parallel()
+	var connections atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	owner := server.Client()
+	resp, err := owner.Get(server.URL)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	client := newTestClient(t, WithSharedHTTPClient(owner))
+	clone, err := client.Clone(WithTimeout(15 * time.Second))
+	require.NoError(t, err)
+	for _, c := range []*Client{client, clone, client} {
+		_, err := c.Get(server.URL).Send(t.Context())
+		require.NoError(t, err)
+		c.CloseIdleConnections()
+	}
+	assert.Equal(t, int32(1), connections.Load())
+	owner.CloseIdleConnections()
+	_, err = clone.Get(server.URL).Send(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), connections.Load())
+}
+
+func TestSharedHTTPClientOwnership(t *testing.T) {
+	t.Parallel()
+	for _, invalid := range []*http.Client{nil, {Transport: (*http.Transport)(nil)}} {
+		_, err := New(WithSharedHTTPClient(invalid))
+		assert.ErrorIs(t, err, ErrInvalidConfigValue)
+	}
+	pool := &http.Transport{MaxIdleConns: 12}
+	owner := &http.Client{Transport: pool, Timeout: time.Second}
+	client := newTestClient(t, WithSharedHTTPClient(owner), WithTimeout(2*time.Second))
+	assert.Equal(t, time.Second, owner.Timeout)
+	snapshot := client.AsHTTPClient()
+	assert.Equal(t, 2*time.Second, snapshot.Timeout)
+	assert.NotSame(t, pool, snapshot.Transport)
+	for _, opt := range []Option{WithMaxIdleConns(7), WithTLSConfig(&tls.Config{}), WithHTTP2()} {
+		_, err := client.Clone(opt)
+		assert.ErrorIs(t, err, ErrInvalidTransportType)
+	}
+	replaced, err := client.Clone(WithTransport(pool), WithMaxIdleConns(7))
+	require.NoError(t, err)
+	assert.Equal(t, 7, replaced.AsHTTPClient().Transport.(*http.Transport).MaxIdleConns)
+	assert.Equal(t, 12, pool.MaxIdleConns)
 }
 
 func TestCloseIdleConnectionsLeavesStreamOpen(t *testing.T) {

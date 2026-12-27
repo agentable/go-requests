@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-
-	"github.com/agentable/go-orderedobject"
 )
 
 // PrepareOptions controls the amount of body data retained by Prepare.
@@ -676,7 +674,7 @@ func projectPreparedHeaderValues(
 
 func projectPreparedOrderedHeaders(
 	ctx context.Context,
-	ordered *orderedobject.Object[[]string],
+	ordered HeaderOrder,
 	semantic map[string]PreparedHeader,
 ) ([]PreparedHeader, error) {
 	if ordered == nil {
@@ -685,18 +683,14 @@ func projectPreparedOrderedHeaders(
 	if err := checkPrepareContext(ctx); err != nil {
 		return nil, err
 	}
-	entries := ordered.Entries()
-	if err := checkPrepareContext(ctx); err != nil {
-		return nil, err
-	}
-	result := make([]PreparedHeader, 0, len(entries))
-	for i, entry := range entries {
+	result := make([]PreparedHeader, 0, len(ordered))
+	for i, entry := range ordered {
 		if i%64 == 0 {
 			if err := checkPrepareContext(ctx); err != nil {
 				return nil, err
 			}
 		}
-		values := make([]PreparedString, len(entry.Value))
+		values := make([]PreparedString, len(entry.Values))
 		header, hasSemantic := semantic[strings.ToLower(entry.Key)]
 		for j := range values {
 			if j%64 == 0 {

@@ -62,3 +62,25 @@ func ExampleParseRetryAfter() {
 	// 0s true
 	// 0s false
 }
+
+func ExampleWithSharedHTTPClient() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	owner := server.Client()
+	defer owner.CloseIdleConnections()
+
+	client, err := requests.New(requests.WithSharedHTTPClient(owner), requests.WithoutRetry())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	response, err := client.Get(server.URL).Send(context.Background())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(response.StatusCode())
+	// Output: 204
+}

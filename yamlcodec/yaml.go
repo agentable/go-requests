@@ -1,4 +1,5 @@
-package requests
+// Package yamlcodec provides optional YAML support for go-requests.
+package yamlcodec
 
 import (
 	"bytes"
@@ -6,15 +7,17 @@ import (
 	"io"
 
 	"github.com/goccy/go-yaml"
+
+	"github.com/agentable/go-requests"
 )
 
-// YAMLEncoder handles encoding of YAML data.
-type YAMLEncoder struct {
+// Encoder handles encoding of YAML data.
+type Encoder struct {
 	MarshalFunc func(v any) ([]byte, error) // MarshalFunc marshals a value into YAML.
 }
 
 // Encode marshals the provided value into YAML format.
-func (e *YAMLEncoder) Encode(v any) (io.Reader, error) {
+func (e *Encoder) Encode(v any) (io.Reader, error) {
 	marshal := yaml.Marshal
 	if e.MarshalFunc != nil {
 		marshal = e.MarshalFunc
@@ -22,18 +25,18 @@ func (e *YAMLEncoder) Encode(v any) (io.Reader, error) {
 
 	data, err := marshal(v)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrEncodingFailed, err)
+		return nil, fmt.Errorf("%w: %w", requests.ErrEncodingFailed, err)
 	}
 	return bytes.NewReader(data), nil
 }
 
-// YAMLDecoder handles decoding of YAML data.
-type YAMLDecoder struct {
+// Decoder handles decoding of YAML data.
+type Decoder struct {
 	DecodeFunc func(r io.Reader, v any) error // DecodeFunc decodes YAML data into a value.
 }
 
 // Decode decodes YAML data from the reader into the provided value.
-func (d *YAMLDecoder) Decode(r io.Reader, v any) error {
+func (d *Decoder) Decode(r io.Reader, v any) error {
 	if d.DecodeFunc != nil {
 		return d.DecodeFunc(r, v)
 	}

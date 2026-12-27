@@ -1179,8 +1179,8 @@ func TestNew_WithEncoders(t *testing.T) {
 		WithJSONDecoder(&JSONDecoder{}),
 		WithXMLEncoder(&XMLEncoder{}),
 		WithXMLDecoder(&XMLDecoder{}),
-		WithYAMLEncoder(&YAMLEncoder{}),
-		WithYAMLDecoder(&YAMLDecoder{}),
+		WithYAMLEncoder(&nilEncoder{}),
+		WithYAMLDecoder(&nilDecoder{}),
 	)
 	assert.NotNil(t, c.jsonEncoder)
 	assert.NotNil(t, c.jsonDecoder)

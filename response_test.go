@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/iotest"
@@ -178,23 +179,6 @@ func TestResponseDecodesTextXMLMediaType(t *testing.T) {
 	}
 	require.NoError(t, resp.Decode(&decoded))
 	assert.Equal(t, "hello", decoded.Value)
-}
-
-func TestResponseDecodesStructuredYAMLMediaType(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/vnd.example+yaml")
-		_, _ = fmt.Fprint(w, "message: hello\n")
-	}))
-	defer server.Close()
-
-	client := newTestClient(t, WithBaseURL(server.URL))
-	resp, err := client.Get("/").Send(t.Context())
-	require.NoError(t, err)
-
-	assert.True(t, resp.IsYAML())
-	var decoded map[string]string
-	require.NoError(t, resp.Decode(&decoded))
-	assert.Equal(t, "hello", decoded["message"])
 }
 
 func TestResponseMediaTypeClassification(t *testing.T) {
@@ -578,33 +562,6 @@ func TestResponseDecodeXML(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "This is an XML response", xmlResponse.Message)
 	assert.True(t, xmlResponse.Status)
-}
-
-func TestResponseDecodeYAML(t *testing.T) {
-	type yamlTestResponse struct {
-		Message string `yaml:"message"`
-		Status  bool   `yaml:"status"`
-	}
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		yml := `---
-message: This is a YAML response
-status: true
-`
-		w.Header().Set("Content-Type", "application/yaml")
-		_, _ = fmt.Fprint(w, yml)
-	}))
-	defer server.Close()
-
-	client := newTestClient(t, WithBaseURL(server.URL))
-	resp, err := client.Get("/test-yaml").Send(context.Background())
-	assert.NoError(t, err)
-
-	var yamlResponse yamlTestResponse
-	err = resp.Decode(&yamlResponse)
-	assert.NoError(t, err)
-	assert.Equal(t, "This is a YAML response", yamlResponse.Message)
-	assert.True(t, yamlResponse.Status)
 }
 
 func TestResponseDecodeUnsupportedContentType(t *testing.T) {
@@ -1539,4 +1496,22 @@ func TestSendStreamDoesNotPreReadAndClosesBodyOnce(t *testing.T) {
 	require.NoError(t, resp.Close())
 	require.NoError(t, resp.Close())
 	assert.Equal(t, 1, body.closeCount)
+}
+
+func TestYAMLRequiresConfiguredCodec(t *testing.T) {
+	t.Parallel()
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			Request:    req,
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/yaml"}},
+			Body:       io.NopCloser(strings.NewReader("ok: true")),
+		}, nil
+	})))
+	_, err := client.Post("https://example.test").YAML(struct{}{}).Send(t.Context())
+	assert.ErrorIs(t, err, ErrUnsupportedContentType)
+	resp, err := client.Get("https://example.test").Send(t.Context())
+	require.NoError(t, err)
+	assert.True(t, resp.IsYAML())
+	assert.ErrorIs(t, resp.Decode(new(map[string]bool)), ErrUnsupportedContentType)
 }

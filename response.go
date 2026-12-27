@@ -15,8 +15,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/valyala/bytebufferpool"
 )
 
 // Response represents an HTTP response.
@@ -95,14 +93,10 @@ func (r *Response) bufferBody(maxBodyBytes int64, requestMethod string) error {
 // readResponseBody uses sizeHint only for allocation. A zero limit is unlimited.
 func readResponseBody(body io.Reader, sizeHint, maxBytes int64) ([]byte, error) {
 	const maxPreallocate = 1 << 20
-	owned := sizeHint > 0 && sizeHint <= maxPreallocate
-	var buf *bytebufferpool.ByteBuffer
-	if owned {
-		// Leave room to read EOF without doubling the buffer when it fills.
-		buf = &bytebufferpool.ByteBuffer{B: make([]byte, 0, sizeHint+1)}
-	} else {
-		buf = getBuffer()
-		defer putBuffer(buf)
+	var buf bytes.Buffer
+	if sizeHint > 0 && sizeHint <= maxPreallocate {
+		// ReadFrom needs MinRead free bytes for the final EOF check.
+		buf.Grow(int(sizeHint) + bytes.MinRead)
 	}
 	source := body
 	if maxBytes > 0 {
@@ -125,11 +119,10 @@ func readResponseBody(body io.Reader, sizeHint, maxBytes int64) ([]byte, error) 
 		}
 	}
 
-	if owned && readBytes == sizeHint {
-		return buf.B, nil
+	if sizeHint > readBytes && sizeHint <= maxPreallocate {
+		return bytes.Clone(buf.Bytes()), nil
 	}
-	// Detach pooled storage and avoid retaining an overstated allocation.
-	return bytes.Clone(buf.B), nil
+	return buf.Bytes(), nil
 }
 
 // StatusCode returns the HTTP status code of the response.
@@ -347,8 +340,11 @@ func (r *Response) DecodeXML(v any) error {
 	return r.decodeWith(r.xmlDecoder, v)
 }
 
-// DecodeYAML decodes the response body as YAML.
+// DecodeYAML uses the decoder supplied with [WithYAMLDecoder].
 func (r *Response) DecodeYAML(v any) error {
+	if r.yamlDecoder == nil {
+		return fmt.Errorf("%w: configure WithYAMLDecoder", ErrUnsupportedContentType)
+	}
 	return r.decodeWith(r.yamlDecoder, v)
 }
 

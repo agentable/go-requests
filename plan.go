@@ -8,8 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-
-	"github.com/agentable/go-orderedobject"
 )
 
 // requestPlan is the delivery-independent request snapshot shared by the
@@ -31,11 +29,11 @@ type requestPlan struct {
 	// precedence. Authentication is kept separately because its value must
 	// never be materialized during compile or structural projection.
 	headers               []requestOccurrence
-	orderedHeaders        *orderedobject.Object[[]string]
+	orderedHeaders        HeaderOrder
 	clientMetadata        requestMetadata
 	requestMetadata       requestMetadata
-	clientOrderedHeaders  *orderedobject.Object[[]string]
-	requestOrderedHeaders *orderedobject.Object[[]string]
+	clientOrderedHeaders  HeaderOrder
+	requestOrderedHeaders HeaderOrder
 	cookies               []requestCookieOccurrence
 	clientAuth            AuthMethod
 	requestAuth           AuthMethod
@@ -103,7 +101,7 @@ func (b *RequestBuilder) compilePlanFrom(snap clientSnapshot) (*requestPlan, *ht
 	}
 	orderedHeaders := compileOrderedHeaders(snap.orderedHeaders, b.orderedHeaders, builderMetadata.headers)
 	if orderedHeaders != nil {
-		syncOrderedHeaderValues(orderedHeaders, headersFromOccurrences(headers))
+		orderedHeaders.syncValues(headersFromOccurrences(headers))
 	}
 	requestOrderedHeaders := cloneOrderedHeaders(b.orderedHeaders)
 
@@ -370,18 +368,18 @@ func headersFromOccurrences(occurrences []requestOccurrence) http.Header {
 }
 
 func compileOrderedHeaders(
-	client, request *orderedobject.Object[[]string], requestHeaders []requestOccurrence,
-) *orderedobject.Object[[]string] {
+	client, request HeaderOrder, requestHeaders []requestOccurrence,
+) HeaderOrder {
 	ordered := mergeOrderedHeaders(client, request)
 	if ordered == nil || len(requestHeaders) == 0 {
 		return ordered
 	}
 	for name := range distinctOccurrenceNames(requestHeaders) {
-		if _, explicitlyOrdered := orderedHeaderKey(request, name); !explicitlyOrdered {
-			deleteOrderedHeader(ordered, name)
+		if request.index(name) < 0 {
+			ordered.remove(name)
 		}
 	}
-	if ordered.Len() == 0 {
+	if len(ordered) == 0 {
 		return nil
 	}
 	return ordered
@@ -494,7 +492,7 @@ func (p *requestPlan) projectStructural(ctx context.Context) (*RequestPreview, e
 		semanticHeaders.Set("Authorization", "preview-redacted")
 	}
 	orderedHeaders := cloneOrderedHeaders(p.orderedHeaders)
-	syncOrderedHeaderValues(orderedHeaders, semanticHeaders)
+	orderedHeaders.syncValues(semanticHeaders)
 
 	bodyHeaders := p.bodyPreflightHeaders()
 	body, err := previewBody(ctx, &p.body, &bodyHeaders)
@@ -503,7 +501,7 @@ func (p *requestPlan) projectStructural(ctx context.Context) (*RequestPreview, e
 	}
 	if p.body.kind == requestBodyMultipart && p.body.generatedContentType {
 		deleteHeaderValues(semanticHeaders, "Content-Type")
-		deleteOrderedHeader(orderedHeaders, "Content-Type")
+		orderedHeaders.remove("Content-Type")
 	}
 
 	query := p.targetURL.Query()

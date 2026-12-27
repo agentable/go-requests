@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/agentable/go-orderedobject"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -121,9 +120,10 @@ func TestTaggedClientMetadataHeaderReplacementPreservesCookies(t *testing.T) {
 }
 
 func TestTaggedOrderedHeadersKeepPseudoHeadersOutOfSemanticMetadata(t *testing.T) {
-	ordered := orderedobject.New[[]string]().
-		Set(":authority", []string{"example.com"}).
-		Set("X-Visible", []string{"value"})
+	ordered := HeaderOrder{
+		{Key: ":authority", Values: []string{"example.com"}},
+		{Key: "X-Visible", Values: []string{"value"}},
+	}
 
 	builder := newTestClient(t).Get("https://example.com").OrderedHeaders(ordered)
 	assert.Equal(t, []string{":authority", "X-Visible"}, builder.orderedHeaders.Keys())

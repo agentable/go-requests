@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentable/go-orderedobject"
 	"github.com/stretchr/testify/assert"
 	"github.com/test-go/testify/require"
 )
@@ -585,7 +584,7 @@ func TestDeliveryPlanDoesNotWriteBuilderForMultipartContentType(t *testing.T) {
 }
 
 func TestDeliveryPlanMultipartContentTypeUpdatesDetachedOrderedIntent(t *testing.T) {
-	ordered := orderedobject.New[[]string]().Set("X-First", []string{"one"})
+	ordered := HeaderOrder{{Key: "X-First", Values: []string{"one"}}}
 	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		contentType := req.Header.Get("Content-Type")
 		require.NotEmpty(t, contentType)
@@ -612,7 +611,7 @@ func TestDeliveryPlanMultipartContentTypeUpdatesDetachedOrderedIntent(t *testing
 }
 
 func TestDeliveryPlanMultipartContentTypeDropsClientOrderedDefault(t *testing.T) {
-	clientOrdered := orderedobject.New[[]string]().Set("Content-Type", []string{"application/client"})
+	clientOrdered := HeaderOrder{{Key: "Content-Type", Values: []string{"application/client"}}}
 	client := newTestClient(t,
 		WithOrderedHeaders(clientOrdered),
 		WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {

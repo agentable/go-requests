@@ -309,6 +309,9 @@ func buildDeliveryBody(body requestBodyPlan, headers http.Header, snap *clientSn
 	case requestBodyXML:
 		return encodeDeliveryBody(body.value, contentType, snap.xmlEncoder.Encode)
 	case requestBodyYAML:
+		if snap.yamlEncoder == nil {
+			return requestBody{}, fmt.Errorf("%w: configure WithYAMLEncoder", ErrUnsupportedContentType)
+		}
 		return encodeDeliveryBody(body.value, contentType, snap.yamlEncoder.Encode)
 	case requestBodyText:
 		return replayableRequestBody([]byte(body.value.(string)), contentType), nil
