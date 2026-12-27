@@ -1,7 +1,5 @@
-github.com/agentable/go-requests v0.1.61 h1:8QBEmdCgHlzjEgU7w1PM5bgX18QRFxBuo82xh/jKmd0=
-github.com/agentable/go-requests v0.1.61/go.mod h1:bkTcD5HSIwT5eSIHlFiYbyg/cq86TJwUs75RcaxBvjc=
-github.com/agentable/go-retry v0.2.21 h1:szw4/og5zzsuuz4HY+QcQH4IV09D0L+OGmClKT7UNlk=
-github.com/agentable/go-retry v0.2.21/go.mod h1:zuEhp+2KQjLoQUNtIV35y4V2+zYANv9D+UiiKD5MpyU=
+github.com/agentable/go-requests v0.1.62 h1:DQ8b1+ccVN+CnHVv/M1Qbqb957A4fv8gux/NSpUb58Q=
+github.com/agentable/go-requests v0.1.62/go.mod h1:hNseRzTTgPEs0jeBzTjhQk3XqK7vwkpvB6Ofru9e9I8=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=
 github.com/andybalholm/brotli v1.3.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
 github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=

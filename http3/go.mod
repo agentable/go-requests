@@ -3,14 +3,13 @@ module github.com/agentable/go-requests/http3
 go 1.27.5
 
 require (
-	github.com/agentable/go-requests v0.1.61
+	github.com/agentable/go-requests v0.1.62
 	github.com/google/go-cmp v0.7.0
 	github.com/quic-go/quic-go v0.67.0
 	github.com/test-go/testify v1.1.4
 )
 
 require (
-	github.com/agentable/go-retry v0.2.21 // indirect
 	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
@@ -20,3 +19,5 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
+
+retract v0.1.61 // Requires a dependency unavailable to public consumers.
