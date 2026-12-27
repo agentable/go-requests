@@ -66,9 +66,14 @@ func (r *StreamResponse) Attempts() int {
 	return r.attempts
 }
 
-// Read reads from the response body. Read errors do not trigger retries.
+// Read preserves the byte count and io.EOF. Other errors retain safe causes
+// for errors.Is and do not trigger retries.
 func (r *StreamResponse) Read(p []byte) (int, error) {
-	return r.body.Read(p)
+	n, err := r.body.Read(p)
+	if err != nil {
+		err = safeDeliveryCause(err)
+	}
+	return n, err
 }
 
 // ReadAllLimited reads the remaining body from the current position. maxBytes
@@ -107,7 +112,7 @@ func (r *StreamResponse) Lines() iter.Seq2[[]byte, error] {
 // A blocked source Read can delay Close. Multipart parts remain borrowed.
 func (r *StreamResponse) Close() error {
 	r.closeOnce.Do(func() {
-		r.closeErr = r.cleanup.finish(r.body)
+		r.closeErr = safeDeliveryCause(r.cleanup.finish(r.body))
 	})
 	return r.closeErr
 }

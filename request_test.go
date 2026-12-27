@@ -4328,12 +4328,26 @@ type countingReader struct {
 
 type trackingSizedReadCloser struct {
 	*bytes.Reader
-	closed atomic.Bool
+	seekErr  error
+	closeErr error
+	extra    int64
+	closes   atomic.Int32
+}
+
+func (r *trackingSizedReadCloser) Seek(offset int64, whence int) (int64, error) {
+	if r.seekErr != nil {
+		return 0, r.seekErr
+	}
+	return r.Reader.Seek(offset, whence)
+}
+
+func (r *trackingSizedReadCloser) Size() int64 {
+	return r.Reader.Size() + r.extra
 }
 
 func (r *trackingSizedReadCloser) Close() error {
-	r.closed.Store(true)
-	return nil
+	r.closes.Add(1)
+	return r.closeErr
 }
 
 func (r countingReader) Read(p []byte) (int, error) {
@@ -4390,7 +4404,7 @@ func TestReaderSourceClosesAtTransportBoundary(t *testing.T) {
 	source := &trackingSizedReadCloser{Reader: bytes.NewReader([]byte("payload"))}
 	var closedAtDispatch atomic.Bool
 	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		closedAtDispatch.Store(source.closed.Load())
+		closedAtDispatch.Store(source.closes.Load() > 0)
 		body, err := io.ReadAll(req.Body)
 		if err != nil {
 			return nil, err
@@ -4412,7 +4426,63 @@ func TestReaderSourceClosesAtTransportBoundary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "payload", resp.String())
 	assert.False(t, closedAtDispatch.Load())
-	assert.True(t, source.closed.Load())
+	assert.EqualValues(t, 1, source.closes.Load())
+}
+
+func TestReaderSnapshotFailureClosesSource(t *testing.T) {
+	seekErr := errors.New("private-seek")
+	closeErr := errors.New("private-close")
+	for _, test := range []struct {
+		name    string
+		seekErr error
+		offset  int64
+		extra   int64
+		wantErr error
+	}{
+		{name: "seek", seekErr: seekErr, wantErr: seekErr},
+		{name: "past end", offset: 8, wantErr: ErrRequestBodyReadIncomplete},
+		{name: "short read", extra: 1, wantErr: ErrRequestBodyReadIncomplete},
+	} {
+		for _, mode := range []string{"Send", "SendStream"} {
+			t.Run(test.name+"/"+mode, func(t *testing.T) {
+				source := &trackingSizedReadCloser{
+					Reader: bytes.NewReader([]byte("payload")), seekErr: test.seekErr, extra: test.extra, closeErr: closeErr,
+				}
+				_, err := source.Reader.Seek(test.offset, io.SeekStart)
+				require.NoError(t, err)
+				logger := &mockLogger{}
+				calls := 0
+				client := newTestClient(t, WithLogger(logger), WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+					calls++
+					return nil, assert.AnError
+				})))
+				builder := client.Post("https://example.test").Reader(source, "text/plain")
+				err = requireSendFailure(t, builder, mode)
+				assert.ErrorIs(t, err, test.wantErr)
+				assert.ErrorIs(t, err, closeErr)
+				_, delivered := errors.AsType[*DeliveryError](err)
+				assert.False(t, delivered)
+				assertRedactedCauses(t, err, "private-")
+				assert.NotContains(t, fmt.Sprint(logger.Errors), "private-")
+				assert.EqualValues(t, 1, source.closes.Load())
+				assert.Zero(t, calls)
+			})
+		}
+	}
+}
+
+func TestReaderBeforeSnapshotLeavesSourceUntouched(t *testing.T) {
+	source := &trackingSizedReadCloser{Reader: bytes.NewReader([]byte("payload")), seekErr: assert.AnError}
+	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		assert.Equal(t, http.NoBody, req.Body)
+		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+	})))
+	_, err := client.Post("https://example.test/%zz").Reader(source, "").Send(t.Context())
+	assert.ErrorIs(t, err, ErrRequestCreationFailed)
+	stream, err := client.Post("https://example.test/").SizedReader(source, "", 0).SendStream(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	assert.Zero(t, source.closes.Load())
 }
 
 func TestReaderPreservesCurrentOffset(t *testing.T) {

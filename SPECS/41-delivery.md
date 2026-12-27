@@ -65,6 +65,11 @@ Client defaults come from `WithRetry(policy)` during construction or cloning. Re
 `Response.Attempts()` and `StreamResponse.Attempts()` use the same count as
 `DeliveryError.Attempts`.
 
+Each retry starts from the request passed to the final handler by middleware.
+The explicit cookies keep their order. The HTTP client adds the current jar
+cookies on each attempt, so a replaced or deleted jar value does not persist
+in the next request's headers.
+
 ## Retry Conditions
 
 `RetryIfFunc` decides whether an HTTP response or transport error should be
@@ -79,6 +84,8 @@ and length. The response still closes the original transport body through the
 usual delivery or caller cleanup.
 
 If `RetryPolicy.ShouldRetry` is nil, delivery uses `DefaultRetryIf`.
+The built-in decision traverses bounded, sanitized causes. A custom
+`ShouldRetry` receives the original error from `http.Client.Do`.
 
 `DefaultRetryIf` retries on:
 

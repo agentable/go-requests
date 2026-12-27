@@ -308,11 +308,17 @@ func (d *openedDelivery) do() (*http.Response, error) {
 		req.Body = originalBody
 	}
 
-	finalHandler := MiddlewareHandlerFunc(func(req *http.Request) (*http.Response, error) {
+	finalHandler := MiddlewareHandlerFunc(func(template *http.Request) (*http.Response, error) {
 		retry := d.retryPolicy
 
 		var errs []error
 		for attempt := 0; ; attempt++ {
+			// Do appends jar cookies to the request. Start each attempt from
+			// the headers supplied by the builder and middleware.
+			req := template
+			if retry.Max > 0 {
+				req = template.Clone(template.Context())
+			}
 			if attempt > 0 {
 				if err := resetRequestBody(req); err != nil {
 					return nil, err
@@ -336,7 +342,7 @@ func (d *openedDelivery) do() (*http.Response, error) {
 				errs = append(errs, diagnosticErr)
 			}
 
-			shouldRetry := retry.ShouldRetry(req, resp, err)
+			shouldRetry := retry.shouldRetry(req, resp, err, diagnosticErr)
 			if !shouldRetry || attempt == retry.Max {
 				if err != nil && len(errs) > 1 {
 					return resp, errors.Join(errs...)
@@ -344,7 +350,7 @@ func (d *openedDelivery) do() (*http.Response, error) {
 				return resp, diagnosticErr
 			}
 
-			if !canReplayRequestBody(req) {
+			if !canReplayRequestBody(template) {
 				if snap.logger != nil {
 					snap.logger.Warnf("request body cannot be replayed; failing retry after attempt %d", attempt+1)
 				}

@@ -85,12 +85,17 @@ func (p RetryPolicy) normalize() RetryPolicy {
 		p.Max = 0
 	}
 	if p.Backoff == nil {
-		p.Backoff = ConstantBackoffStrategy(time.Second)
-	}
-	if p.ShouldRetry == nil {
-		p.ShouldRetry = DefaultRetryIf
+		p.Backoff = DefaultRetryPolicy().Backoff
 	}
 	return p
+}
+
+func (p RetryPolicy) shouldRetry(req *http.Request, resp *http.Response, err, diagnosticErr error) bool {
+	if p.ShouldRetry != nil {
+		return p.ShouldRetry(req, resp, err)
+	}
+	// Only a caller-supplied policy needs the original transport error.
+	return defaultRetryIf(resp, diagnosticErr)
 }
 
 func (p RetryPolicy) delay(attempt int, resp *http.Response) time.Duration {
@@ -108,7 +113,11 @@ func (p RetryPolicy) delay(attempt int, resp *http.Response) time.Duration {
 // DefaultRetryIf retries timeout-classified errors, errors containing
 // *net.OpError, HTTP 408, 429, and 5xx except 501. Deterministic TLS
 // verification failures are not retried by default.
-func DefaultRetryIf(req *http.Request, resp *http.Response, err error) bool {
+func DefaultRetryIf(_ *http.Request, resp *http.Response, err error) bool {
+	return defaultRetryIf(resp, safeDeliveryCause(err))
+}
+
+func defaultRetryIf(resp *http.Response, err error) bool {
 	if err != nil {
 		if IsCanceled(err) {
 			return false

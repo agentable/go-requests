@@ -178,7 +178,8 @@ func withOrderedHeaders(req *http.Request, headers *orderedobject.Object[[]strin
 	return req.WithContext(ctx)
 }
 
-// OrderedHeaders returns the ordered header metadata attached to req, when present.
+// OrderedHeaders returns a detached copy of req's header order. Ordinary
+// entries reflect the current request, including any redirect or jar changes.
 //
 // Default net/http transports do not guarantee wire-order delivery. This metadata is
 // intended for transports that explicitly support ordered headers.
@@ -190,5 +191,11 @@ func OrderedHeaders(req *http.Request) (*orderedobject.Object[[]string], bool) {
 	if !ok || headers == nil {
 		return nil, false
 	}
-	return cloneOrderedHeaders(headers), true
+	// Redirects inherit the initial context even when net/http removes headers.
+	current := cloneOrderedHeaders(headers)
+	syncOrderedHeaderValues(current, req.Header)
+	if current.Len() == 0 {
+		return nil, false
+	}
+	return current, true
 }

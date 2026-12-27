@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,20 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/test-go/testify/require"
 )
+
+func requireSendFailure(t *testing.T, builder *RequestBuilder, mode string) error {
+	t.Helper()
+	if mode == "SendStream" {
+		stream, err := builder.SendStream(t.Context())
+		require.Nil(t, stream)
+		require.Error(t, err)
+		return err
+	}
+	resp, err := builder.Send(t.Context())
+	require.Nil(t, resp)
+	require.Error(t, err)
+	return err
+}
 
 func TestBodylessDeliveryOwnsRequestPerSend(t *testing.T) {
 	t.Parallel()
@@ -173,6 +188,69 @@ func TestRetryRejectsNonReplayableBodyAfterTransportError(t *testing.T) {
 	assert.ErrorIs(t, err, transportErr)
 	assert.ErrorIs(t, err, ErrRequestBodyNotReplayable)
 }
+
+func TestRetryRefreshesJarCookies(t *testing.T) {
+	const explicit = "theme=light; theme=dark; extra=value"
+	for _, test := range []struct {
+		name, setCookie, want string
+	}{
+		{"unchanged", "", explicit + "; sid=old"},
+		{"replaced", "sid=new; Path=/", explicit + "; sid=new"},
+		{"deleted", "sid=; Max-Age=0; Path=/", explicit},
+	} {
+		for _, mode := range []string{"Send", "SendStream"} {
+			t.Run(test.name+"/"+mode, func(t *testing.T) {
+				target := httptest.NewRequest(http.MethodGet, "https://example.test/", nil).URL
+				jar, err := cookiejar.New(nil)
+				require.NoError(t, err)
+				jar.SetCookies(target, []*http.Cookie{{Name: "sid", Value: "old", Path: "/"}})
+				var cookies []string
+				var retryBody, finalBody recordingResponseBody
+				transport := testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					cookies = append(cookies, req.Header.Get("Cookie"))
+					data, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					require.NoError(t, req.Body.Close())
+					assert.Equal(t, "payload", string(data))
+					if len(cookies) == 1 {
+						header := make(http.Header)
+						if test.setCookie != "" {
+							header.Set("Set-Cookie", test.setCookie)
+						}
+						return &http.Response{Request: req, StatusCode: http.StatusServiceUnavailable, Header: header, Body: &retryBody}, nil
+					}
+					assert.Equal(t, 1, retryBody.closeCount)
+					return &http.Response{Request: req, StatusCode: http.StatusOK, Body: &finalBody}, nil
+				})
+				client := newTestClient(t, WithCookieJar(jar), WithTransport(transport))
+				builder := client.Post(target.String()).Text("payload").Cookie("theme", "light").Cookie("theme", "dark").
+					Timeout(time.Minute).Retry(RetryPolicy{Max: 1, Backoff: ConstantBackoffStrategy(0)})
+				builder.AddMiddleware(func(next MiddlewareHandlerFunc) MiddlewareHandlerFunc {
+					return func(req *http.Request) (*http.Response, error) {
+						req.AddCookie(&http.Cookie{Name: "extra", Value: "value"})
+						return next(req)
+					}
+				})
+				if mode == "Send" {
+					resp, err := builder.Send(t.Context())
+					require.NoError(t, err)
+					assert.Equal(t, 2, resp.Attempts())
+				} else {
+					stream, err := builder.SendStream(t.Context())
+					require.NoError(t, err)
+					assert.Zero(t, finalBody.closeCount)
+					assert.NoError(t, stream.Raw().Request.Context().Err())
+					assert.Equal(t, 2, stream.Attempts())
+					require.NoError(t, stream.Close())
+					assert.ErrorIs(t, stream.Raw().Request.Context().Err(), context.Canceled)
+				}
+				assert.Equal(t, 1, finalBody.closeCount)
+				assert.Equal(t, []string{explicit + "; sid=old", test.want}, cookies)
+			})
+		}
+	}
+}
+
 func TestDeliveryPlanSnapshotsPolicyAndDoesNotReadBuilderAfterOpen(t *testing.T) {
 	var transportCalls atomic.Int32
 	var requestMiddlewareCalls atomic.Int32

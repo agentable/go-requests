@@ -73,6 +73,9 @@ entries reflect the final semantic values. A plain request-local override drops
 the corresponding client ordered entry unless the request supplies its own
 ordered entry. Pseudo-headers remain intent for supporting HTTP/2 or HTTP/3
 transports and stay out of the `net/http` header map.
+At each hop, `OrderedHeaders(req)` returns a detached copy with ordinary
+values from the current request. It drops removed entries, including
+credentials stripped on redirects and payload headers removed on a GET.
 
 Cookie precedence increases from client `Cookie` headers through `WithCookies`
 defaults, request `Cookie` headers, and explicit `Cookie` or `CookieValue` entries.
@@ -138,6 +141,9 @@ body and skips source reads and close. The transport checks actual bytes against
 a positive declared length.
 
 For raw readers, cleanup closes a source implementing `io.ReadCloser` once.
+If taking a replay snapshot fails, delivery closes that source before
+returning the setup error. Both the snapshot and close causes remain
+matchable with `errors.Is` without exposing caller error text.
 An `Encoder.Encode` result is borrowed under its `io.Reader` contract,
 regardless of the result's dynamic type. Multipart also borrows each
 `FilePart.Body` without closing it. It accepts fields and file readers, bytes,

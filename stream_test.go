@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -234,8 +235,8 @@ func TestStreamResponseCloseCancelsBeforeClosingBody(t *testing.T) {
 }
 
 func TestMultipartLifecycleStreamClose(t *testing.T) {
-	sourceErr := errors.New("late multipart source failure")
-	responseCloseErr := errors.New("response body close failed")
+	sourceErr := errors.New("private-upload failure")
+	responseCloseErr := errors.New("private-response close failed")
 	synctest.Test(t, func(t *testing.T) {
 		entered := make(chan struct{})
 		release := make(chan struct{})
@@ -332,7 +333,8 @@ func TestMultipartLifecycleStreamClose(t *testing.T) {
 				t.Fatal("concurrent StreamResponse.Close did not finish after releasing the source")
 			}
 		}
-		assert.Equal(t, closeErrs[0], closeErrs[1])
+		assert.Same(t, closeErrs[0], closeErrs[1])
+		assertRedactedCauses(t, closeErrs[0], "private-")
 		assert.Equal(t, 1, responseBody.closes)
 		assert.Zero(t, source.active.Load())
 		assert.Zero(t, source.closes.Load(), "the borrowed source must remain caller-owned")
@@ -360,8 +362,8 @@ func TestStreamResponseLinesReportsScannerError(t *testing.T) {
 }
 
 func TestDeliveredStreamSeparatesReadAndCloseFailures(t *testing.T) {
-	readErr := errors.New("stream read failed")
-	closeErr := errors.New("stream close failed")
+	readErr := errors.New("private-stream read failed")
+	closeErr := errors.New("private-stream close failed")
 	body := &recordingResponseBody{data: []byte("prefix"), readErr: readErr, closeErr: closeErr}
 	calls := 0
 	client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
@@ -377,10 +379,57 @@ func TestDeliveredStreamSeparatesReadAndCloseFailures(t *testing.T) {
 	assert.EqualValues(t, len("prefix"), n)
 	assert.ErrorIs(t, err, readErr)
 	assert.NotErrorIs(t, err, closeErr)
-	assert.ErrorIs(t, stream.Raw().Body.Close(), closeErr)
-	assert.ErrorIs(t, stream.Close(), closeErr)
+	assertRedactedCauses(t, err, "private-stream")
+	err = stream.Raw().Body.Close()
+	assert.ErrorIs(t, err, closeErr)
+	assert.Same(t, err, stream.Close())
+	assertRedactedCauses(t, err, "private-stream")
 	assert.Equal(t, 1, body.closeCount)
 	assert.Equal(t, 1, calls)
+}
+
+func TestStreamTerminalReadPreservesData(t *testing.T) {
+	cause := errors.New("private-read")
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{"EOF", io.EOF},
+		{"read failure", fmt.Errorf("private-wrapper: %w", cause)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := &recordingResponseBody{data: []byte("prefix"), readErr: test.err}
+			stream := newStreamResponse(&http.Response{Body: io.NopCloser(iotest.DataErrReader(body))}, deliveryCleanup{})
+			var buf [8]byte
+			n, err := stream.Raw().Body.Read(buf[:])
+			assert.Equal(t, "prefix", string(buf[:n]))
+			if errors.Is(test.err, io.EOF) {
+				assert.Equal(t, io.EOF, err)
+			} else {
+				assert.ErrorIs(t, err, cause)
+				assertRedactedCauses(t, err, "private-")
+			}
+			require.NoError(t, stream.Close())
+		})
+	}
+}
+
+func TestStreamLinesRedactsReadFailure(t *testing.T) {
+	cause := errors.New("private-line")
+	body := &recordingResponseBody{data: []byte("line\n"), readErr: cause}
+	stream := newStreamResponse(&http.Response{Body: body}, deliveryCleanup{})
+	var terminal error
+	for line, err := range stream.Lines() {
+		if err == nil {
+			assert.Equal(t, "line", string(line))
+		}
+		terminal = err
+	}
+	assert.ErrorIs(t, terminal, cause)
+	assertRedactedCauses(t, terminal, "private-")
+	assert.Zero(t, body.closeCount)
+	require.NoError(t, stream.Close())
+	assert.Equal(t, 1, body.closeCount)
 }
 
 func TestStreamReadAllLimited(t *testing.T) {

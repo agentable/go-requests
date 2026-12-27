@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentable/go-orderedobject"
 	"github.com/stretchr/testify/assert"
 	"github.com/test-go/testify/require"
 )
@@ -468,6 +469,59 @@ func TestAllowRedirectPolicyStripsCredentialsAcrossOrigins(t *testing.T) {
 	assert.Equal(t, "trace", req.Header.Get("X-Trace"))
 }
 
+func TestOrderedHeadersFollowRedirects(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		status   int
+		location string
+		method   string
+		keys     []string
+	}{
+		{"cross origin", http.StatusFound, "https://other.test/end", http.MethodGet,
+			[]string{":method", "X-Trace"}},
+		{"same origin", http.StatusFound, "/end", http.MethodGet,
+			[]string{":method", "Authorization", "Cookie", "X-Trace"}},
+		{"body replay", http.StatusTemporaryRedirect, "/end", http.MethodPost,
+			[]string{":method", "Authorization", "Cookie", "X-Trace", "Content-Type"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			transport := testRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Body != nil {
+					require.NoError(t, req.Body.Close())
+				}
+				resp := &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}
+				if req.URL.Path == "/start" {
+					resp.StatusCode = test.status
+					resp.Header = http.Header{"Location": {test.location}}
+					return resp, nil
+				}
+
+				assert.Equal(t, test.method, req.Method)
+				ordered, ok := OrderedHeaders(req)
+				require.True(t, ok)
+				assert.Equal(t, test.keys, ordered.Keys())
+				for _, key := range []string{"Authorization", "Cookie", "X-Trace", "Content-Type"} {
+					values, present := ordered.Get(key)
+					want := req.Header.Values(key)
+					assert.Equal(t, len(want) > 0, present, key)
+					assert.Equal(t, want, values, key)
+				}
+				return resp, nil
+			})
+			client := newTestClient(t, WithTransport(transport), WithRedirectPolicy(NewAllowRedirectPolicy(1)))
+			headers := orderedobject.New[[]string]().
+				Set(":method", nil).
+				Set("Authorization", []string{"Bearer example"}).
+				Set("Cookie", []string{"manual=source"}).
+				Set("X-Trace", []string{"one", "two"})
+			resp, err := client.Post("https://example.test/start").OrderedHeaders(headers).Text("data").Send(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode())
+			assert.Equal(t, 1, resp.Attempts())
+		})
+	}
+}
+
 func headersAfterRedirect(t *testing.T, sourceURL, destinationURL string) http.Header {
 	t.Helper()
 
@@ -610,6 +664,11 @@ func TestRedirectCredentialPolicyLeavesCookieScopeToNetHTTP(t *testing.T) {
 			}
 
 			destinationHeaders = req.Header.Clone()
+			ordered, ok := OrderedHeaders(req)
+			require.True(t, ok)
+			values, ok := ordered.Get("Cookie")
+			require.True(t, ok)
+			assert.Equal(t, []string{"target=cookie"}, values)
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     make(http.Header),
@@ -624,7 +683,7 @@ func TestRedirectCredentialPolicyLeavesCookieScopeToNetHTTP(t *testing.T) {
 	)
 
 	_, err = client.Get("https://source.example/start").
-		Cookie("manual", "source").
+		OrderedHeaders(orderedobject.New[[]string]().Set("Cookie", []string{"manual=source"})).
 		Send(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, destinationHeaders)

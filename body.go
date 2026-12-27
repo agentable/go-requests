@@ -261,6 +261,7 @@ func (b *RequestBuilder) BytesPayload(payload Payload) *RequestBuilder {
 
 // Reader sets a one-shot raw request body and optional Content-Type.
 // The body is not replayable unless r itself is seekable and sized.
+// Cleanup closes an [io.ReadCloser] even when its replay snapshot fails.
 func (b *RequestBuilder) Reader(r io.Reader, contentType string) *RequestBuilder {
 	b.selectBody(requestBodyPlan{
 		kind:                 requestBodyReader,
@@ -379,7 +380,10 @@ func readerDeliveryBody(body io.Reader, contentType string) (requestBody, error)
 	prepared := requestBody{body: body, contentType: contentType}
 	data, ok, err := snapshotReaderBody(body)
 	if err != nil {
-		return requestBody{}, err
+		if closer, ok := body.(io.Closer); ok {
+			err = errors.Join(err, closer.Close())
+		}
+		return requestBody{}, fmt.Errorf("snapshot request body: %w", safeDeliveryCause(err))
 	}
 	if !ok {
 		return prepared, nil

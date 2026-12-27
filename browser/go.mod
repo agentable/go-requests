@@ -3,8 +3,8 @@ module github.com/agentable/go-requests/browser
 go 1.27.5
 
 require (
-	github.com/agentable/go-orderedobject v0.3.15
-	github.com/agentable/go-requests v0.1.55
+	github.com/agentable/go-orderedobject v0.3.16
+	github.com/agentable/go-requests v0.1.56
 	github.com/test-go/testify v1.1.4
 )
 

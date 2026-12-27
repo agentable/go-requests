@@ -440,10 +440,16 @@ type sensitiveDeliveryCause string
 
 func (e sensitiveDeliveryCause) Error() string { return string(e) }
 
-type cyclicDeliveryCause struct{}
+type cyclicDeliveryCause struct{ unwraps int }
 
 func (e *cyclicDeliveryCause) Error() string { return "private-cycle" }
-func (e *cyclicDeliveryCause) Unwrap() error { return e }
+func (e *cyclicDeliveryCause) Unwrap() error {
+	e.unwraps++
+	if e.unwraps > 1024 {
+		panic("unbounded error traversal")
+	}
+	return e
+}
 
 func TestDeliveryErrorRedactsAllDiagnosticNodes(t *testing.T) {
 	const marker = "private-marker"
@@ -469,7 +475,11 @@ func TestDeliveryErrorRedactsAllDiagnosticNodes(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.True(t, IsConnectionError(err))
 	assert.NotContains(t, fmt.Sprint(logger.Errors), marker)
+	assertRedactedCauses(t, err, marker)
+}
 
+func assertRedactedCauses(t *testing.T, err error, marker string) {
+	t.Helper()
 	var check func(error)
 	check = func(node error) {
 		if node == nil {
@@ -485,6 +495,30 @@ func TestDeliveryErrorRedactsAllDiagnosticNodes(t *testing.T) {
 		check(errors.Unwrap(node))
 	}
 	check(err)
+}
+
+func TestDefaultRetryBoundsTransportCauses(t *testing.T) {
+	for _, mode := range []string{"Send", "SendStream"} {
+		for _, maxRetries := range []int{0, 2} {
+			t.Run(fmt.Sprintf("%s/max-%d", mode, maxRetries), func(t *testing.T) {
+				cause := &cyclicDeliveryCause{}
+				calls := 0
+				client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+					calls++
+					return nil, cause
+				})))
+				builder := client.Get("https://example.test").Retry(RetryPolicy{
+					Max: maxRetries, Backoff: ConstantBackoffStrategy(0),
+				})
+				err := requireSendFailure(t, builder, mode)
+				assert.Equal(t, 1, calls)
+				assert.ErrorIs(t, err, cause)
+				assert.NotErrorIs(t, err, context.Canceled)
+				assert.NotContains(t, errors.Unwrap(err).Error(), "private-cycle")
+			})
+		}
+	}
+	assert.False(t, DefaultRetryIf(nil, nil, &cyclicDeliveryCause{}))
 }
 
 func TestDeliveryErrorStopsAtCyclicMiddlewareCause(t *testing.T) {

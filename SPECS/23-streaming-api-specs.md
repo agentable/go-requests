@@ -10,6 +10,9 @@ Read the stream directly with `Read`, `io.Copy`, or a decoder. A successful
 send transfers the stream without pre-reading it or applying the buffered
 response limit. Read errors after handoff do not trigger retries. Keep any
 read error and check `Close` separately, even after EOF.
+Reads preserve the byte count and exact `io.EOF` sentinel. Read and close
+failures expose safe causes for `errors.Is` and withhold private transport
+and upload error text, including through `Raw().Body` and `Lines`.
 
 `ReadAllLimited(maxBytes int64) ([]byte, error)` reads from the current
 position and ignores `Content-Length`. A nonpositive limit returns

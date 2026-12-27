@@ -134,7 +134,6 @@ func newClient() *Client {
 		xmlDecoder:  &XMLDecoder{},
 		yamlEncoder: &YAMLEncoder{},
 		yamlDecoder: &YAMLDecoder{},
-		retry:       DefaultRetryPolicy(),
 	}
 }
 
