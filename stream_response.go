@@ -16,6 +16,7 @@ import (
 type StreamResponse struct {
 	elapsed     time.Duration
 	attempts    int
+	sizeHint    int64
 	rawResponse *http.Response
 	body        io.ReadCloser
 	cleanup     deliveryCleanup
@@ -69,6 +70,7 @@ func (r *StreamResponse) Attempts() int {
 // Read preserves the byte count and io.EOF. Other errors retain safe causes
 // for errors.Is and do not trigger retries.
 func (r *StreamResponse) Read(p []byte) (int, error) {
+	r.sizeHint = 0
 	n, err := r.body.Read(p)
 	if err != nil {
 		err = safeDeliveryCause(err)
@@ -84,7 +86,11 @@ func (r *StreamResponse) ReadAllLimited(maxBytes int64) ([]byte, error) {
 	if maxBytes <= 0 {
 		return nil, invalidOptionValue("ReadAllLimited maxBytes")
 	}
-	return readResponseBody(r, 0, maxBytes)
+	size := r.sizeHint
+	if size > maxBytes {
+		size = 0
+	}
+	return readResponseBody(r, size, maxBytes)
 }
 
 // Lines scans the stream and yields each line or a terminal scanner error.

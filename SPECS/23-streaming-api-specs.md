@@ -22,7 +22,9 @@ and check the underlying error with `errors.Is`. Replaying the whole request
 can duplicate those values. Close the stream even if you stop after one value.
 
 `ReadAllLimited(maxBytes int64) ([]byte, error)` reads from the current
-position and ignores `Content-Length`. A nonpositive limit returns
+position. Before the first read, a declared length within the limit and
+at most 1 MiB can guide allocation. Only bytes read determine whether the
+limit is exceeded. A nonpositive limit returns
 `ErrInvalidConfigValue` without reading. Exactly `maxBytes` followed by EOF
 succeeds. One extra byte proves overflow and stops the read. The resulting
 [`ResponseBodyLimitError`](22-response-api-specs.md#buffered-result) matches

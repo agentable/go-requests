@@ -533,6 +533,9 @@ func (b *RequestBuilder) SendStream(ctx context.Context) (*StreamResponse, error
 		return nil, err
 	}
 	stream := newStreamResponse(resp, opened.deliveryCleanup)
+	if opened.request.Method != http.MethodHead && resp.StatusCode != http.StatusNotModified {
+		stream.sizeHint = resp.ContentLength
+	}
 	stream.elapsed = time.Since(opened.start)
 	stream.attempts = opened.attempts
 	return stream, nil

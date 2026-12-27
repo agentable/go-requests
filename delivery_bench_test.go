@@ -43,6 +43,20 @@ func BenchmarkDelivery(b *testing.B) {
 				}
 			}
 		})
+		b.Run("ReadAllLimited/"+tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(tc.size))
+			for b.Loop() {
+				resp, err := client.Get(target).SendStream(b.Context())
+				if err != nil {
+					b.Fatal(err)
+				}
+				data, err := resp.ReadAllLimited(1 << 20)
+				if closeErr := resp.Close(); closeErr != nil || err != nil || len(data) != tc.size {
+					b.Fatalf("read %d bytes, read error = %v, close error = %v", len(data), err, closeErr)
+				}
+			}
+		})
 		if tc.size != 1024 {
 			continue
 		}

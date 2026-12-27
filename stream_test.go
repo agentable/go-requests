@@ -468,23 +468,27 @@ func TestStreamLinesRedactsReadFailure(t *testing.T) {
 func TestStreamReadAllLimited(t *testing.T) {
 	for _, test := range []struct {
 		name     string
+		declared int64
 		limit    int64
 		readErr  error
 		wantErr  error
 		wantRead int
 	}{
-		{"negative", -1, nil, ErrInvalidConfigValue, 0},
-		{"zero", 0, nil, ErrInvalidConfigValue, 0},
-		{"exact", 4, nil, nil, 4},
-		{"maximum", math.MaxInt64, nil, nil, 4},
-		{"oversize", 2, nil, ErrResponseBodyTooLarge, 3},
-		{"read canceled", 8, context.Canceled, context.Canceled, 4},
-		{"probe canceled", 4, context.Canceled, context.Canceled, 4},
+		{"negative", -1, -1, nil, ErrInvalidConfigValue, 0},
+		{"zero", -1, 0, nil, ErrInvalidConfigValue, 0},
+		{"exact", -1, 4, nil, nil, 4},
+		{"maximum", -1, math.MaxInt64, nil, nil, 4},
+		{"oversize", -1, 2, nil, ErrResponseBodyTooLarge, 3},
+		{"declared above limit", 10, 4, nil, nil, 4},
+		{"shorter than declared", 8, 8, nil, nil, 4},
+		{"longer than declared", 1, 2, nil, ErrResponseBodyTooLarge, 3},
+		{"read canceled", -1, 8, context.Canceled, context.Canceled, 4},
+		{"probe canceled", 4, 4, context.Canceled, context.Canceled, 4},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			body := &recordingResponseBody{data: []byte("four"), readErr: test.readErr, closeErr: assert.AnError}
 			client := newTestClient(t, WithTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: -1}, nil
+				return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: test.declared}, nil
 			})))
 			stream, err := client.Get("https://example.test").Retry(RetryPolicy{Max: 1}).SendStream(t.Context())
 			require.NoError(t, err)
