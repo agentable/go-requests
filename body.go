@@ -65,8 +65,8 @@ type requestBody struct {
 	multipartLifecycle *multipartSourceLifecycle
 }
 
-// Form sets URL-encoded form fields from a struct, map, or url.Values.
-// The resulting body is buffered and is safe to replay for retries.
+// Form replaces the selected body with URL-encoded fields from a struct,
+// map, or url.Values. Use [RequestBuilder.FormFields] to append instead.
 func (b *RequestBuilder) Form(v any) *RequestBuilder {
 	formFields, err := parseFormFields(v)
 
@@ -96,8 +96,8 @@ func (b *RequestBuilder) Form(v any) *RequestBuilder {
 	return b
 }
 
-// FormFields sets multiple form fields at once.
-// The resulting body is buffered and is safe to replay for retries.
+// FormFields appends values to the active form, keeping repeated names.
+// If another body is selected, FormFields replaces it with a new form.
 func (b *RequestBuilder) FormFields(fields any) *RequestBuilder {
 	values, err := parseFormFields(fields)
 	if err != nil {
@@ -117,8 +117,8 @@ func (b *RequestBuilder) FormFields(fields any) *RequestBuilder {
 	return b
 }
 
-// FormField adds or updates a form field.
-// Without files, the resulting form body is buffered and safe to replay for retries.
+// FormField appends a value without replacing earlier values for key.
+// It starts a new form if another body was selected.
 func (b *RequestBuilder) FormField(key, val string) *RequestBuilder {
 	b.activateForm()
 	b.addFormField(key, privateValue(val))
@@ -240,8 +240,8 @@ func (b *RequestBuilder) TextValue(value Value) *RequestBuilder {
 	return b
 }
 
-// Bytes sets the request body as raw bytes without changing Content-Type.
-// The body is buffered and is safe to replay for retries.
+// Bytes selects raw bytes, clearing a generated Content-Type and keeping
+// an explicit one. The builder borrows v until delivery copies it for replay.
 func (b *RequestBuilder) Bytes(v []byte) *RequestBuilder {
 	b.selectBody(requestBodyPlan{kind: requestBodyBytes, value: v})
 	return b
@@ -259,9 +259,10 @@ func (b *RequestBuilder) BytesPayload(payload Payload) *RequestBuilder {
 	return b
 }
 
-// Reader sets a one-shot raw request body and optional Content-Type.
-// The body is not replayable unless r itself is seekable and sized.
-// Cleanup closes an [io.ReadCloser] even when its replay snapshot fails.
+// Reader sends r from its current position. For replay, delivery snapshots
+// the unread bytes of a *bytes.Buffer or a reader implementing ReadAt, Seek,
+// and Size() int64. Other readers are one-shot. Request cleanup closes a
+// source implementing [io.ReadCloser], including when the snapshot fails.
 func (b *RequestBuilder) Reader(r io.Reader, contentType string) *RequestBuilder {
 	b.selectBody(requestBodyPlan{
 		kind:                 requestBodyReader,
@@ -273,9 +274,8 @@ func (b *RequestBuilder) Reader(r io.Reader, contentType string) *RequestBuilder
 }
 
 // SizedReader sets a one-shot raw body with its exact byte length and optional
-// Content-Type. It does not read or snapshot r, even when r is seekable, and
-// never installs a replay callback. A source implementing io.ReadCloser is
-// closed as part of request cleanup.
+// Content-Type. Delivery skips the replay snapshot even for seekable inputs.
+// For positive lengths, cleanup closes a source implementing [io.ReadCloser].
 // Zero selects an empty body without reading or closing r. A negative length
 // records ErrInvalidConfigValue before reading the body or dispatching the request.
 func (b *RequestBuilder) SizedReader(r io.Reader, contentType string, contentLength int64) *RequestBuilder {

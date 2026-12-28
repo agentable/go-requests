@@ -10,7 +10,9 @@ import (
 	"github.com/google/go-querystring/query"
 )
 
-// RequestBuilder facilitates building and executing HTTP requests.
+// RequestBuilder configures one method and path template. Serialize changes
+// with inspection and delivery. Each call takes a fresh snapshot, so sending
+// after an edit can differ from an earlier preview.
 type RequestBuilder struct {
 	client               *Client
 	method               string
@@ -294,7 +296,8 @@ func (b *RequestBuilder) HeaderValue(key string, value Value) *RequestBuilder {
 	return b
 }
 
-// AddHeader adds a header to the request.
+// AddHeader appends a request-local value. The request's values for key
+// replace any client defaults for that header.
 func (b *RequestBuilder) AddHeader(key, value string) *RequestBuilder {
 	b.addHeaderValue(key, privateValue(value))
 	if strings.EqualFold(key, "Content-Type") {
@@ -363,7 +366,8 @@ func (b *RequestBuilder) cookieValue(key string, value Value) {
 	b.metadata.addCookie(key, value)
 }
 
-// DelCookie removes one or more cookies from the request.
+// DelCookie removes all explicit cookie values for the given names.
+// Cookie headers and client defaults can still supply those names.
 func (b *RequestBuilder) DelCookie(key ...string) *RequestBuilder {
 	if len(key) == 0 {
 		return b

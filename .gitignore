@@ -1,79 +1,64 @@
-# Binaries for programs and plugins
+# Go build output
+/bin/
+/build/
 *.exe
 *.exe~
 *.dll
 *.so
 *.dylib
 
-# Test binary, built with `go test -c`
+# Tests, profiling and coverage
 *.test
+*.prof
+*.pprof
+*.coverprofile
+/*.out
+/cover.html
+/coverage.html
+/coverage.txt
 
-# Log files
-*.log
-
-# Output of the go coverage tool
-*.out
-
-# Dependency directories
-# vendor/
-
-# Go workspace file
+# Local Go workspace
 go.work
 go.work.sum
 
-# IntelliJ files
-.idea/
+# Local environment
+/.env
+/.env.local
+/.env.*.local
 
-# Claude Code local files
-.claude/
+# Editors and OS metadata
+.DS_Store
+/.idea/
+/.vscode/
 
-# CodeGraph local index
-.codegraph/
+# Local tool state
+/.codegraph/
+/.workspace
+/.claude/
+/.ralphy/deferred.json
+/.ralphy/*.txt
 
-# Coverage files
-cover.out
-cover.html
+# Logs and temporary files
+/.cov.before
+/.cov.after
+/.fix.before*
+/.fix.after*
+*.log
 
-# Local binary folder
-bin/
+# Local planning notes
+/.plan/*.md
+/.plans/
+/.meetings/
+/.todo
+/improves/
+/analytics.md
+/task.md
+/TODO.md
+/IMPROVE*.md
+/improve*.md
+/PLAN*.md
+/REFACTOR*.md
+/ANALYSIS.md
 
-# Local build folder
-build/
-
-# Mac OS files
-**/.DS_Store
-
-# .ralphy
-.ralphy/deferred.json
-.ralphy/*.txt
-
-# todo files
-.todo
-TODO.md
-
-# Scratch/planning docs
-.workspace
-task.md
-.cov.before
-.cov.after
-.fix.before*
-.fix.after*
-.plans/
-reports/
-PLAN*.md
-improve.md
-improve*.md
-improves/
-IMPROVE.md
-IMPROVE*.md
-REFACTOR.md
-REFACTOR*.md
-ANALYSIS.md
-
-# Meeting records
-.meetings/
-
-# Local planning and tooling state
-analytics.md
-
-.plan/*.md
+# Local reports
+/reports/

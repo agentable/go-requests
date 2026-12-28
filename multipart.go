@@ -31,7 +31,8 @@ type multipartField struct {
 	contentType string
 }
 
-// FilePart describes one multipart file part.
+// FilePart describes one multipart file. Keep Body open until Send returns
+// or, for a successful SendStream, until [StreamResponse.Close] returns.
 type FilePart struct {
 	Field       string
 	Filename    string
@@ -96,7 +97,7 @@ func (m *Multipart) Part(part FilePart) *Multipart {
 	return m
 }
 
-// FileBytes adds a file part backed by bytes.
+// FileBytes copies data into a new file part.
 func (m *Multipart) FileBytes(field, filename string, data []byte) *Multipart {
 	return m.File(field, filename, bytes.NewReader(bytes.Clone(data)))
 }
@@ -112,7 +113,10 @@ func (m *Multipart) Boundary(boundary string) *Multipart {
 	return m
 }
 
-// Replayable buffers the multipart body up to maxBytes for retries and body-preserving redirects.
+// Replayable buffers the encoded body during delivery for retries and
+// body-preserving redirects. The limit includes headers and boundaries.
+// A negative limit or an oversized body fails before dispatch with
+// [ErrInvalidConfigValue].
 func (m *Multipart) Replayable(maxBytes int64) *Multipart {
 	m.canReplay = true
 	m.replayMaxBytes = maxBytes

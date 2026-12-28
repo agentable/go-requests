@@ -73,18 +73,16 @@ cookie-merge rules are owned by
 Client defaults are not mutated through public runtime setters; callers derive
 a modified client with `Clone(opts...)`.
 
-`WithBaseURL(string)` remains the ordinary legacy configuration entry and its
-base URL pathname, query, and userinfo data are private in
-`RequestPreparation`; base URL fragments remain rejected during construction.
-The initial `RequestPreparation` contract
-does not add a disclosure-aware base URL option: base URL provenance is a client
-configuration concern, and there is no repository owner callsite that justifies
-freezing another public option. `GetBaseURL` remains the explicit configuration
-escape hatch and is outside the preparation projection. Structural scheme and
-authority facts are a narrow safety exception and may still follow the existing
-`RequestPreview` policy (authority excludes userinfo), but Prepare never publishes
-base URL pathname, query, or userinfo data merely because the client was
-configured with a string.
+`WithBaseURL(string)` configures request resolution. Construction rejects a
+base URL with a fragment. `GetBaseURL` returns the configured string directly,
+so callers must protect it as client configuration.
+
+[Request preparation](21-request-builder.md#request-preparation) may expose
+the resolved scheme and authority without userinfo. Base query values and
+userinfo stay private. A contributing base path other than `/` or the empty
+path keeps the whole resolved path private, even when the request path and
+all of its parameters have explicit approval. An absolute request URL
+replaces the base and uses its own disclosure rules.
 
 `WithHeaders(http.Header)` captures a clone when the option is applied. A nil
 header is an empty default set, and later mutation of the caller's map or value

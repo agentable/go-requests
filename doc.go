@@ -58,19 +58,15 @@
 //
 // # Body lifecycle
 //
-// Request body setters fall into two groups:
+// Delivery buffers encoded values, text, bytes, and URL-encoded forms for
+// replay. [RequestBuilder.Reader] can replay selected sources, including
+// a bytes.Buffer. [RequestBuilder.SizedReader] always selects one-shot
+// delivery. Multipart bodies stream once unless [Multipart.Replayable]
+// enables buffering.
 //
-//   - Replayable: [RequestBuilder.JSON], [RequestBuilder.XML],
-//     [RequestBuilder.YAML], [RequestBuilder.Text], [RequestBuilder.Bytes],
-//     [RequestBuilder.Form], [RequestBuilder.FormField], and
-//     [RequestBuilder.FormFields]. The body is buffered or re-readable, so
-//     retries are safe.
-//   - One-shot: [RequestBuilder.Reader] given a raw [io.Reader] that is not
-//     seekable, and non-replayable [RequestBuilder.Multipart].
-//     Such bodies cannot be replayed; if a retry is required, Send returns
-//     [ErrRequestBodyNotReplayable] instead of silently re-sending or silently
-//     skipping the retry. Use [Multipart.Replayable] when a multipart body must
-//     be resent.
+// A retry that needs to resend a one-shot body returns
+// [ErrRequestBodyNotReplayable]. Choose a retry policy that accounts for
+// the effects of repeating the operation.
 //
 // Legacy body setters keep their values private in [RequestBuilder.Prepare].
 // [RequestBuilder.TextValue] and [RequestBuilder.BytesPayload] can retain

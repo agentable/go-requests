@@ -1,7 +1,14 @@
 # go-requests
 
-Send HTTP requests from Go with a reusable client. Inspect a request before
-sending it, decode the whole response, or read a stream as it arrives.
+Send HTTP requests from Go with a reusable client. Put shared settings such
+as the base URL and timeout on the client, then build each request separately.
+
+## Features
+
+- [Fetch and decode JSON](#fetch-a-post) or [send a JSON body](#send-json) with a limit on the buffered response.
+- [Inspect a request](#inspect-a-request) before sending it and choose which values a reviewer can see.
+- [Retry a read](#retry-a-read) with backoff and [inspect delivery failures](#handle-a-delivery-failure) by status, attempt count and cause.
+- [Stream a download](#read-a-stream) to a writer or process a response line by line.
 
 ## Install
 
@@ -79,6 +86,30 @@ returns an error matching `ErrResponseBodyTooLarge` without a partial response.
 The default client has **no overall timeout or
 buffered size limit**. Retries are off by default.
 [Defaults](SPECS/30-defaults.md) · [Buffered responses](SPECS/22-response-api-specs.md)
+
+## Send JSON
+
+For an API that accepts new posts at `/posts`, pass a Go value to `JSON`.
+The builder sets `Content-Type: application/json`. If the server creates a
+post but its reply gets lost, a repeat request could create a second post.
+This helper disables the client's retry policy for the create request.
+
+```go
+func createPost(ctx context.Context, client *requests.Client, title string) error {
+	resp, err := client.Post("/posts").
+		JSON(map[string]string{"title": title}).
+		MaxResponseBodyBytes(1 << 20).
+		NoRetry().
+		Send(ctx)
+	if err != nil {
+		return err
+	}
+	if !resp.IsSuccess() {
+		return fmt.Errorf("create post returned HTTP %d", resp.StatusCode())
+	}
+	return nil
+}
+```
 
 ## Inspect a request
 
@@ -173,7 +204,8 @@ a nil Go error. [Delivery outcomes](SPECS/41-delivery.md#delivery-outcomes)
 To follow one redirect, pass
 `requests.WithRedirectPolicy(requests.NewAllowRedirectPolicy(1))` to
 `requests.New`. A second redirect fails with `requests.ErrTooManyRedirects`.
-The attempt count stays at one. See the [local example](examples/fetch-post/main.go).
+The attempt count stays at one. Run `go run ./examples/fetch-post` in this
+repository to try the [local example](examples/fetch-post/main.go).
 
 ## Read a stream
 
@@ -255,9 +287,11 @@ excludes builder headers, auth, middleware, and retry policy.
 
 ## Development
 
-Run `go run ./examples/fetch-post` from the repository root to try the
-[local example](examples/fetch-post/main.go).
-[Contributing](CONTRIBUTING.md) · [Repository guide](Agents.md)
+Use [`task test`](Taskfile.yml) for root module race tests. `task verify` can
+rewrite Go source and module files. Use `task verify:all` to include the
+extensions.
+
+[Contributing](.github/CONTRIBUTING.md) · [Repository guide](Agents.md)
 
 ## License
 

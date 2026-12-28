@@ -160,17 +160,17 @@ and subtype with valid optional MIME parameters. ASCII control characters other
 than horizontal tab are invalid in typed field names and media types. Invalid
 field headers yield `ErrInvalidConfigValue` before dispatch or file reads. `Field`
 and `FieldWithContentType` preserve the append order of values for the same
-name. Inspection counts both as ordinary fields and applies the existing
-disclosure rules.
+name. Inspection counts both as ordinary fields and withholds their data and
+part media types.
 
 ## Disclosure capability
 
 `Public(string)` returns a `Value`. `PublicPayload([]byte)` returns a `Payload`
 with a copy of the input. They carry approval for individual occurrences.
 Their private zero values and fixed-format markers keep raw data out of
-accessors, formatting, and serialization. Legacy inputs, the base URL, and
-typed body values enter as private. Owner-aware setters change disclosure
-facts while using the same delivery rules as their legacy counterparts.
+accessors, formatting, and serialization. Ordinary strings and byte slices,
+the base URL and typed body values are private by default. The methods below
+record disclosure approval without changing how the request is delivered.
 
 | RequestBuilder method | Mutation |
 | --- | --- |
@@ -252,8 +252,9 @@ cannot be partially disclosed.
 
 Only approved text and bytes, or a non-empty form whose every occurrence is
 approved, may yield present body data. The form uses `url.Values.Encode`
-ordering and escaping. Legacy text and bytes, empty or mixed-disclosure forms,
-typed encodings, readers, and multipart remain structural with redacted data.
+ordering and escaping. `Text` and `Bytes` supply private data. For these
+setters, empty forms, forms containing any private value, typed encodings,
+readers and multipart, preparation returns structure with redacted body data.
 Multipart inspection validates static metadata without opening a part.
 
 `MaxPreparedBodyBytes` must be non-negative. Zero permits no retained bytes.

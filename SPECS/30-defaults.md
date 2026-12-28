@@ -6,14 +6,14 @@ Callers inherit standard HTTP behavior wherever they omit a policy. The tables s
 
 | Field | Default | Why |
 |---|---|---|
-| `New()` options | none applied | Lets callers compose the smallest meaningful client while still receiving construction errors. `New()` and `New(WithBaseURL("..."))` are both valid. |
+| `New()` options | none applied | Use `New()` with absolute request URLs or `New(WithBaseURL("https://example.test"))` to resolve relative targets. Both return construction errors to the caller. |
 | underlying `*http.Client` | `&http.Client{}` | Keeps transport, timeout, cookie jar, and redirect behavior on standard-library defaults until callers opt in. |
 
 ## Timeouts
 
 | Field | Default | Why |
 |---|---|---|
-| `http.Client.Timeout` | `0` | Zero passes through to `net/http`'s "no timeout" behavior. We deliberately do not impose a 30 s default: many call sites already use `context.WithTimeout`, and adding a hidden ceiling would surprise long-poll, SSE, and large-download users. Callers who forget to set a timeout are no worse off than they would be using `net/http` directly. |
+| `http.Client.Timeout` | `0` | Long polls, event streams and large downloads have no overall client deadline. Callers can bound each request through its context. |
 | `WithDialTimeout` | not applied | Dial timeout is only configured when the caller explicitly sets it; otherwise the underlying `http.Transport` default applies. |
 | `WithTLSHandshakeTimeout` | not applied | Same passthrough rule. |
 | `WithResponseHeaderTimeout` | not applied | Same passthrough rule. |
@@ -40,7 +40,7 @@ are not another spelling for the zero-retry default.
 
 | Field | Default | Why |
 |---|---|---|
-| `RequestBuilder.MaxResponseBodyBytes` | `0` (unlimited) | Matches the existing complete-buffer behavior until a caller supplies a ceiling for one request. Different request jobs can choose different limits without adding reusable client state. |
+| `RequestBuilder.MaxResponseBodyBytes` | `0` (unlimited) | `Send` buffers the entire response unless the caller sets a limit for that request. Exceeding it returns `ErrResponseBodyTooLarge` without a partial response. |
 
 ## TLS
 
@@ -86,7 +86,7 @@ helpers own their wire `Content-Type`.
 | default headers | nil | No default headers. Callers add `User-Agent`, `Accept`, etc. explicitly. |
 | ordered header intent | nil | Ordered header intent is opt in; standard transport semantics apply otherwise. |
 | `http.Client.Jar` | nil | No cookie persistence by default. `WithSession()` enables a `cookiejar.Jar`. |
-| Content-Type inference | none | Request bodies must be explicit: typed helpers set their own content type, while raw/stream bodies may omit it. The library no longer guesses from Go value shape. |
+| Content-Type inference | none | The selected body helper determines the generated media type. Raw bytes and readers may omit it. The Go value’s shape never selects the encoding. |
 
 ## Connection Pool
 
@@ -115,9 +115,9 @@ helpers own their wire `Content-Type`.
 
 ## Stability Rules
 
-- Adding a new default value where today there is none is a contract change. It
-  must be called out in release notes and must preserve the existing behavior
-  unless the change is explicitly desired.
-- Removing or renaming a row is a contract change that must follow the release
-  policy and appear in release notes.
-- This document is the source of truth when reviewing a PR that changes `newClient`, a `With*` option, a `Default*` constructor, or a passthrough behavior.
+Adding, removing, renaming or changing a default changes the public contract.
+Check both omitted options and explicit overrides against these tables. For
+example, a request sent through a default client makes one attempt even when
+the response is retryable. An explicit retry policy can permit further attempts under the
+[delivery rules](41-delivery.md#retry-conditions). Document changes to defaults
+in the release notes.

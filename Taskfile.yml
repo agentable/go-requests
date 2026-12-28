@@ -75,10 +75,8 @@ tasks:
       - task: test
 
   help:
-    desc: Show this help message
+    desc: List available tasks
     cmds:
-      - echo "Go HTTP Requests Library"
-      - echo "Available targets:"
       - task --list
     silent: true
 
@@ -285,6 +283,14 @@ tasks:
     cmds:
       - echo "Formatting Go code..."
       - '{{.GOLANGCI_LINT_BINARY}} fmt ./...'
+
+  fmt:check:
+    desc: Check Go formatting without rewriting source files
+    deps:
+      - install-golangci-lint
+    cmds:
+      - echo "Checking Go formatting..."
+      - '{{.GOLANGCI_LINT_BINARY}} fmt --diff ./...'
 
   fmt:all:
     desc: Format root and extension modules

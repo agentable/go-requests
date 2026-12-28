@@ -9,6 +9,10 @@ and [request lifecycle](SPECS/00-overview.md).
 Use Go 1.27.5 across the root, `browser`, `fingerprint`, and `http3` modules.
 Run commands from the repository root.
 
+[`task help`](Taskfile.yml) lists the available tasks. `task fmt:check` checks
+formatting without rewriting Go files. Use `task verify` for the root module and
+`task verify:all` to include the extensions.
+
 | Scope | Command |
 | --- | --- |
 | Buffered response limits | `go test -run '^TestBufferedResponseBodyLimit$' .` |
@@ -36,8 +40,7 @@ formats sources. Check the diff before and after these commands.
 3. For implementation patterns, consult the relevant projects in `.references/`.
    Use `resty` for client and middleware design, `lathe` for inspection,
    `req` for ordered headers, and `go-retryablehttp` for retry loops.
-4. Change the smallest owning layer. Verify the affected request paths, then
-   run the full checks. Update runnable examples when public behavior changes.
+4. Change the smallest owning layer. During development, run only focused checks for the affected module or request path. Run the full test suite and verification with `task verify:all` only at the end of the task, before reporting completion. Update runnable examples when public behavior changes.
 
 ## Find the owner
 
@@ -84,13 +87,15 @@ reimplementing the dependency locally.
 
 ## Releases
 
-Follow the [coordinated release procedure](RELEASE.md) for pinning, checksum
+Follow the [coordinated release procedure](docs/RELEASE.md) for pinning, checksum
 verification, the atomic push, and published checks. Once a pin refers to an
 unpublished root, defer tidy and standalone checks until publication.
 
-## Local skills
+## Agent skills
 
-See [available skills](.agents/skills/). Use `agent-md-writing` for this
-guide, `readme-writing` for consumer usage, `spec-writing` for contracts,
-`dependency-selecting` for dependency choices, `golangci-linting` for lint,
-`committing` for scoped commits, and `releasing` for coordinated publication.
+| Skill | When to use |
+| --- | --- |
+| [code-simplifying](.agents/skills/code-simplifying/SKILL.md) | Simplify names and control flow without changing behavior. |
+| [modernizing](.agents/skills/modernizing/SKILL.md) | Use language and standard library features supported by the module's Go version. |
+| [go-best-practices](.agents/skills/go-best-practices/SKILL.md) | Check Go naming, error handling, interfaces, and tests. |
+| [code-review](.agents/skills/code-review/SKILL.md) | Review the diff for correctness, regressions, and missing tests. |
