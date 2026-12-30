@@ -119,6 +119,7 @@ func (r *StreamResponse) Lines() iter.Seq2[[]byte, error] {
 func (r *StreamResponse) Close() error {
 	r.closeOnce.Do(func() {
 		r.closeErr = safeDeliveryCause(r.cleanup.finish(r.body))
+		r.cleanup = deliveryCleanup{}
 	})
 	return r.closeErr
 }

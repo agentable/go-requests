@@ -208,6 +208,9 @@ func TestRawReaderAuthCleanup(t *testing.T) {
 						assert.Zero(t, original.closeCount)
 					}
 					require.NoError(t, stream.Close())
+					assert.Zero(t, stream.cleanup)
+					assert.Equal(t, http.StatusOK, stream.Raw().StatusCode)
+					assert.Equal(t, http.MethodPost, stream.Raw().Request.Method)
 					require.NoError(t, stream.Close())
 				}
 				assert.Len(t, closed, 1)

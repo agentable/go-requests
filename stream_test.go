@@ -336,6 +336,7 @@ func TestMultipartLifecycleStreamClose(t *testing.T) {
 			}
 		}
 		assert.Same(t, closeErrs[0], closeErrs[1])
+		assert.Zero(t, result.response.cleanup)
 		assertRedactedCauses(t, closeErrs[0], "private-")
 		assert.Equal(t, 1, responseBody.closes)
 		assert.Zero(t, source.active.Load())
